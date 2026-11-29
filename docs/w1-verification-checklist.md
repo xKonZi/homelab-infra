@@ -94,3 +94,22 @@ sudo /usr/local/sbin/restic-env ls latest /home/<ADMIN_USER> | grep -E '(\.gemin
   - `no errors were found` w logach `restic-backup.service`,
   - w `snapshots` najnowsza migawka zawiera ścieżki `/etc`, `/home/<ADMIN_USER>` oraz `/srv`,
   - `ls latest` pokazuje `/home/<ADMIN_USER>/.gemini` oraz `/home/<ADMIN_USER>/projects`, natomiast **wyklucza** `/home/<ADMIN_USER>/.antigravity-hub-server`.
+
+---
+
+## 7. Automaty 0-tokenowe Fazy 4 (`systemd --user`)
+
+Na **G580** sprawdź aktywne timery użytkownika oraz uruchom bezpieczny dry-run narzędzi:
+
+```bash
+systemctl --user list-timers --all --no-pager
+~/.local/bin/homelab-healthcheck --dry-run --json
+~/.local/bin/agy-chat-archiver --dry-run --json
+~/.local/bin/agy-hub-reclaim --dry-run
+```
+
+- **Oczekiwany wynik:**
+  - widoczne aktywne timery `homelab-healthcheck.timer`, `agy-chat-archiver.timer` oraz `konzi-reflect-collect.timer`,
+  - `homelab-healthcheck --dry-run --json` zwraca kod `0`, poprawny stan dysków, RAM, zasilania, Tailscale, backupu oraz `pruned_versions: []`,
+  - `agy-chat-archiver --dry-run --json` łączy się z lokalnym `ConversationService` (`status: "dry-run"`),
+  - `agy-hub-reclaim --dry-run` raportuje aktualny stan usługi/procesu bez zamykania sesji.

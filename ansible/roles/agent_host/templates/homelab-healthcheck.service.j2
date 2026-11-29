@@ -1,0 +1,8 @@
+# Managed by Ansible
+[Unit]
+Description=Homelab Zero-Token Healthcheck & Hub Binary Pruner
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/homelab-healthcheck
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

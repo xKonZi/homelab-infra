@@ -1,0 +1,8 @@
+# Managed by Ansible
+[Unit]
+Description=Archive Inactive Completed Antigravity Conversations
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/agy-chat-archiver
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

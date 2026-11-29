@@ -73,7 +73,17 @@ Aby serwer mógł samodzielnie pobierać i synchronizować własne repozytoria (
 
 ---
 
-## 6. Odtwarzanie po awarii (Disaster Recovery)
+## 6. Faza 4 — Automatyzacja 0-tokenowa (`systemd --user`) i `/reflect`
+
+Rola `agent_host` wdraża również deterministyczne automaty użytkownika (0 tokenów LLM):
+- **`homelab-healthcheck.timer`** (`06:15`, `12:15`, `18:15`): zapisuje stan dysków (`/`, `/srv`), RAM/swap, zasilania/UPS, Tailscale, ostatniego backupu Restic oraz procesu `language_server` do `~/.local/state/homelab-health/latest.json`; dodatkowo sprząta stare wersje w `~/.antigravity-hub-server/bin/` powyżej `agent_host_hub_keep_versions` (`2`), nigdy nie usuwając aktywnie działającej binarki.
+- **`agy-chat-archiver.timer`** (`04:00` codziennie): przez lokalny `ConversationService` archiwizuje (`archived: true`, nigdy nie usuwa) wyłącznie nieprzypięte, bezczynne (`RUN_STATE_IDLE`) czaty oznaczone prefiksami `✅` lub `[DONE]` po ponad `7` dniach bez aktywności.
+- **`konzi-reflect-collect.timer`** (niedziela `23:55`): uruchamia `~/konzi-core/scripts/reflect_collect.py --write` przed niedzielnym sidecarem `/reflect` (`23:59`, `Europe/Warsaw`).
+- **`agy-hub-reclaim`**: ręczna komenda CLI do czystego oddania procesu `language_server` z powrotem pod `antigravity-hub.service` (limity cgroup RAM), gdy klient desktopowy po aktualizacji binarki podniesie proces poza `systemd`.
+
+---
+
+## 7. Odtwarzanie po awarii (Disaster Recovery)
 
 W razie reinstalacji systemu na `g580`:
 1. Odtwórz bazę W0 przez `bootstrap.yml` + `site.yml`. Zadanie `agent_host` bezpiecznie wykryje brak binarki `language_server` (guard `find` + `omit`), przygotuje środowisko i włączy usługę `antigravity-hub.service` bez błędu.

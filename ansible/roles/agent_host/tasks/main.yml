@@ -43,6 +43,8 @@
       loop:
         - .local
         - .local/bin
+        - .local/state
+        - .local/state/homelab-health
         - .config
         - .config/systemd
         - .config/systemd/user
@@ -99,3 +101,105 @@
         XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
         DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}/bus"
       when: agent_host_hub_service_enabled | bool
+
+    - name: Deploy agent host zero-token automation scripts
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "/home/{{ admin_user }}/.local/bin/{{ item.dest }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0700"
+      loop:
+        - src: homelab-healthcheck.py.j2
+          dest: homelab-healthcheck
+        - src: agy-chat-archiver.py.j2
+          dest: agy-chat-archiver
+        - src: agy-hub-reclaim.sh.j2
+          dest: agy-hub-reclaim
+      when: agent_host_automations_enabled | bool
+
+    - name: Deploy homelab-healthcheck user systemd unit and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/home/{{ admin_user }}/.config/systemd/user/{{ item }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop:
+        - homelab-healthcheck.service
+        - homelab-healthcheck.timer
+      notify: Reload user systemd daemon
+      when: agent_host_automations_enabled | bool
+
+    - name: Deploy agy-chat-archiver user systemd unit and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/home/{{ admin_user }}/.config/systemd/user/{{ item }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop:
+        - agy-chat-archiver.service
+        - agy-chat-archiver.timer
+      notify: Reload user systemd daemon
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_chat_archiver_enabled | bool
+
+    - name: Deploy konzi-reflect-collect user systemd unit and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/home/{{ admin_user }}/.config/systemd/user/{{ item }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop:
+        - konzi-reflect-collect.service
+        - konzi-reflect-collect.timer
+      notify: Reload user systemd daemon
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_reflect_collect_enabled | bool
+
+    - name: Enable and start homelab-healthcheck user timer
+      ansible.builtin.systemd_service:
+        name: homelab-healthcheck.timer
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: started
+      become: false
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}/bus"
+      when: agent_host_automations_enabled | bool
+
+    - name: Enable and start agy-chat-archiver user timer
+      ansible.builtin.systemd_service:
+        name: agy-chat-archiver.timer
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: started
+      become: false
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}/bus"
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_chat_archiver_enabled | bool
+
+    - name: Enable and start konzi-reflect-collect user timer
+      ansible.builtin.systemd_service:
+        name: konzi-reflect-collect.timer
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: started
+      become: false
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}/bus"
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_reflect_collect_enabled | bool

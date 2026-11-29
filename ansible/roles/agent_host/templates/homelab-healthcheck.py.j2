@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+# Managed by Ansible
+"""Zero-token homelab healthcheck, hub process check, and binary pruner."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+DISK_PATHS = {{ agent_host_healthcheck_disk_paths | to_json }}
+DISK_WARN_PERCENT = {{ agent_host_healthcheck_disk_warn_percent }}
+AC_PATH = Path("/sys/class/power_supply/{{ power_ac_adapter_name }}/uevent")
+BAT_PATH = Path("/sys/class/power_supply/{{ power_battery_name }}/uevent")
+CONSERVATION_PATH = Path("{{ power_conservation_mode_path }}")
+KEEP_VERSIONS = {{ agent_host_hub_keep_versions }}
+STATE_FILE = Path.home() / ".local" / "state" / "homelab-health" / "latest.json"
+DAEMON_DIR = Path.home() / ".gemini" / "antigravity" / "daemon"
+HUB_BIN_DIR = Path.home() / ".antigravity-hub-server" / "bin"
+
+
+def parse_uevent(path: Path) -> dict[str, str]:
+    """Parse a sysfs uevent file into a key-value mapping."""
+    data: dict[str, str] = {}
+    if not path.is_file():
+        return data
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            data[key.strip()] = value.strip()
+    return data
+
+
+def run_cmd(argv: list[str], timeout: int = 5) -> tuple[int, str, str]:
+    """Run a subprocess command safely without raising on non-zero exit."""
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, "", str(exc)
+
+
+def parse_key_values(text: str) -> dict[str, str]:
+    """Parse KEY=VALUE lines from systemctl show output."""
+    result: dict[str, str] = {}
+    for line in text.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            result[key.strip()] = value.strip()
+    return result
+
+
+def check_disks(warnings: list[str]) -> list[dict[str, Any]]:
+    """Check disk usage for configured mount paths."""
+    results: list[dict[str, Any]] = []
+    for raw_path in DISK_PATHS:
+        path = Path(raw_path)
+        try:
+            usage = shutil.disk_usage(path)
+            used_pct = round((usage.used / usage.total) * 100.0, 1) if usage.total else 0.0
+            entry = {
+                "path": str(path),
+                "total_gb": round(usage.total / (1024**3), 2),
+                "used_gb": round(usage.used / (1024**3), 2),
+                "free_gb": round(usage.free / (1024**3), 2),
+                "used_percent": used_pct,
+            }
+            results.append(entry)
+            if used_pct >= DISK_WARN_PERCENT:
+                warnings.append(f"Disk {path} usage is high: {used_pct}% (>= {DISK_WARN_PERCENT}%)")
+        except (PermissionError, FileNotFoundError, OSError) as exc:
+            results.append({"path": str(path), "error": str(exc)})
+            warnings.append(f"Disk check failed for {path}: {exc}")
+    return results
+
+
+def check_memory(warnings: list[str]) -> dict[str, Any]:
+    """Parse /proc/meminfo for RAM and swap availability."""
+    meminfo: dict[str, int] = {}
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            parts = line.split(":")
+            if len(parts) == 2:
+                val_parts = parts[1].strip().split()
+                if val_parts and val_parts[0].isdigit():
+                    meminfo[parts[0]] = int(val_parts[0])  # KiB
+    except OSError as exc:
+        warnings.append(f"Failed to read /proc/meminfo: {exc}")
+        return {"error": str(exc)}
+
+    mem_total_mb = round(meminfo.get("MemTotal", 0) / 1024, 1)
+    mem_avail_mb = round(meminfo.get("MemAvailable", 0) / 1024, 1)
+    swap_total_mb = round(meminfo.get("SwapTotal", 0) / 1024, 1)
+    swap_free_mb = round(meminfo.get("SwapFree", 0) / 1024, 1)
+
+    if mem_avail_mb < 512:
+        warnings.append(f"Low available memory: {mem_avail_mb} MiB (< 512 MiB)")
+
+    return {
+        "mem_total_mb": mem_total_mb,
+        "mem_available_mb": mem_avail_mb,
+        "swap_total_mb": swap_total_mb,
+        "swap_free_mb": swap_free_mb,
+    }
+
+
+def check_power(warnings: list[str]) -> dict[str, Any]:
+    """Check AC adapter, battery, conservation mode, and UPS guard timer."""
+    ac = parse_uevent(AC_PATH)
+    bat = parse_uevent(BAT_PATH)
+    ac_online = ac.get("POWER_SUPPLY_ONLINE") == "1"
+    bat_capacity = int(bat["POWER_SUPPLY_CAPACITY"]) if bat.get("POWER_SUPPLY_CAPACITY", "").isdigit() else None
+    bat_status = bat.get("POWER_SUPPLY_STATUS", "Unknown")
+
+    conservation_val: str | None = None
+    if CONSERVATION_PATH.is_file():
+        conservation_val = CONSERVATION_PATH.read_text(encoding="utf-8", errors="replace").strip()
+
+    _, timer_out, _ = run_cmd(["systemctl", "is-active", "battery-ups-guard.timer"])
+    ups_guard_state = timer_out or "unknown"
+
+    if not ac_online:
+        warnings.append(f"AC adapter is offline (battery {bat_capacity}% - {bat_status})")
+    if conservation_val != "1":
+        warnings.append(f"Battery conservation_mode is {conservation_val!r} (expected '1')")
+    if ups_guard_state != "active":
+        warnings.append(f"battery-ups-guard.timer state is {ups_guard_state!r} (expected 'active')")
+
+    return {
+        "ac_online": ac_online,
+        "battery_percent": bat_capacity,
+        "battery_status": bat_status,
+        "conservation_mode": conservation_val,
+        "ups_guard_timer": ups_guard_state,
+    }
+
+
+def check_tailscale(warnings: list[str]) -> dict[str, Any]:
+    """Check Tailscale daemon status."""
+    rc, out, err = run_cmd(["tailscale", "status", "--json"])
+    if rc != 0 or not out:
+        warnings.append(f"Tailscale status check failed: {err or 'empty output'}")
+        return {"error": err or "status failed"}
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError as exc:
+        warnings.append(f"Invalid Tailscale JSON output: {exc}")
+        return {"error": str(exc)}
+
+    backend_state = data.get("BackendState", "Unknown")
+    if backend_state != "Running":
+        warnings.append(f"Tailscale BackendState is {backend_state!r} (expected 'Running')")
+
+    return {
+        "backend_state": backend_state,
+        "tun": bool(data.get("TUN", False)),
+        "version": data.get("Version"),
+        "ips": data.get("TailscaleIPs", []),
+    }
+
+
+def check_backup(warnings: list[str]) -> dict[str, Any]:
+    """Check last restic-backup.service execution result."""
+    rc, out, err = run_cmd(
+        [
+            "systemctl",
+            "show",
+            "restic-backup.service",
+            "-p",
+            "Result,ExecMainStatus,ExecMainExitTimestamp",
+            "--no-pager",
+        ]
+    )
+    if rc != 0 or not out:
+        warnings.append(f"Failed to query restic-backup.service: {err}")
+        return {"error": err or "systemctl show failed"}
+
+    kv = parse_key_values(out)
+    result = kv.get("Result", "unknown")
+    exit_status = kv.get("ExecMainStatus", "")
+    exit_ts = kv.get("ExecMainExitTimestamp", "")
+
+    if result != "success" or exit_status != "0":
+        warnings.append(f"restic-backup.service last result={result!r}, status={exit_status!r}")
+
+    return {
+        "result": result,
+        "exit_status": int(exit_status) if exit_status.isdigit() else exit_status,
+        "last_exit_timestamp": exit_ts,
+    }
+
+
+def is_pid_alive(pid: int) -> bool:
+    """Check whether a process ID currently exists."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def version_key(name: str) -> tuple[int, ...]:
+    """Extract numeric version tuple from '<ver>-x64' directory name."""
+    ver = name[:-4] if name.endswith("-x64") else name
+    parts = [int(p) for p in re.findall(r"\d+", ver)]
+    return tuple(parts) if parts else (0,)
+
+
+def check_antigravity_hub(warnings: list[str], dry_run: bool, no_prune: bool) -> dict[str, Any]:
+    """Inspect antigravity-hub.service, live daemon, and prune old binaries."""
+    _, svc_out, _ = run_cmd(
+        [
+            "systemctl",
+            "--user",
+            "show",
+            "antigravity-hub.service",
+            "-p",
+            "ActiveState,SubState,MainPID,MemoryCurrent",
+            "--no-pager",
+        ]
+    )
+    svc_kv = parse_key_values(svc_out)
+    active_state = svc_kv.get("ActiveState", "unknown")
+    sub_state = svc_kv.get("SubState", "unknown")
+    main_pid = int(svc_kv["MainPID"]) if svc_kv.get("MainPID", "").isdigit() else 0
+    mem_raw = svc_kv.get("MemoryCurrent", "")
+    mem_mb = round(int(mem_raw) / (1024**2), 1) if mem_raw.isdigit() else None
+
+    live_daemon: dict[str, Any] | None = None
+    active_exe_dir: Path | None = None
+
+    if DAEMON_DIR.is_dir():
+        for json_path in sorted(DAEMON_DIR.glob("ls_*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            try:
+                data = json.loads(json_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            pid = data.get("pid")
+            if isinstance(pid, int) and pid > 0 and is_pid_alive(pid):
+                live_daemon = {
+                    "pid": pid,
+                    "version": data.get("lsVersion"),
+                    "http_port": data.get("httpPort"),
+                }
+                proc_exe = Path(f"/proc/{pid}/exe")
+                try:
+                    if proc_exe.exists():
+                        active_exe_dir = proc_exe.resolve().parent
+                except OSError:
+                    pass
+                break
+
+    live_pid = live_daemon["pid"] if live_daemon else None
+    systemd_managed = bool(live_pid and active_state == "active" and main_pid == live_pid)
+
+    if live_pid and systemd_managed:
+        mode = "systemd"
+    elif live_pid:
+        mode = "detached"
+        warnings.append(
+            f"language_server (PID {live_pid}, v{live_daemon.get('version')}) is running outside "
+            "antigravity-hub.service; run 'agy-hub-reclaim' after finishing your session"
+        )
+    else:
+        mode = "stopped"
+        warnings.append("No live language_server process detected")
+
+    installed_dirs: list[Path] = []
+    if HUB_BIN_DIR.is_dir():
+        installed_dirs = sorted(
+            [p for p in HUB_BIN_DIR.iterdir() if p.is_dir() and p.name.endswith("-x64")],
+            key=lambda p: version_key(p.name),
+            reverse=True,
+        )
+
+    active_version_dir_name = f"{live_daemon['version']}-x64" if live_daemon and live_daemon.get("version") else None
+    pruned: list[str] = []
+    would_prune: list[str] = []
+
+    if not no_prune and len(installed_dirs) > KEEP_VERSIONS:
+        for candidate in installed_dirs[KEEP_VERSIONS:]:
+            is_active = False
+            if active_version_dir_name and candidate.name == active_version_dir_name:
+                is_active = True
+            if active_exe_dir is not None and candidate.resolve() == active_exe_dir.resolve():
+                is_active = True
+            if is_active:
+                continue
+            if dry_run:
+                would_prune.append(candidate.name)
+            else:
+                try:
+                    shutil.rmtree(candidate)
+                    pruned.append(candidate.name)
+                except OSError as exc:
+                    warnings.append(f"Failed to prune old binary {candidate.name}: {exc}")
+
+    return {
+        "mode": mode,
+        "systemd_managed": systemd_managed,
+        "service": {
+            "active_state": active_state,
+            "sub_state": sub_state,
+            "main_pid": main_pid,
+            "memory_current_mb": mem_mb,
+        },
+        "live_daemon": live_daemon,
+        "installed_versions": [p.name for p in installed_dirs],
+        "pruned_versions": pruned,
+        "would_prune_versions": would_prune,
+    }
+
+
+def write_state_atomic(payload: dict[str, Any]) -> None:
+    """Write healthcheck JSON state atomically."""
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = STATE_FILE.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, STATE_FILE)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run homelab healthcheck and binary pruning.")
+    parser.add_argument("--json", action="store_true", help="Print full JSON report to stdout")
+    parser.add_argument("--dry-run", action="store_true", help="Do not write state file or delete binaries")
+    parser.add_argument("--no-prune", action="store_true", help="Skip pruning old language_server binaries")
+    args = parser.parse_args()
+
+    warnings: list[str] = []
+    report: dict[str, Any] = {
+        "timestamp": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "hostname": os.uname().nodename,
+        "status": "ok",
+        "warnings": warnings,
+        "disks": check_disks(warnings),
+        "memory": check_memory(warnings),
+        "power": check_power(warnings),
+        "tailscale": check_tailscale(warnings),
+        "backup": check_backup(warnings),
+        "antigravity_hub": check_antigravity_hub(warnings, dry_run=args.dry_run, no_prune=args.no_prune),
+    }
+
+    if warnings:
+        report["status"] = "warn"
+
+    if not args.dry_run:
+        write_state_atomic(report)
+
+    for warn in warnings:
+        print(f"[WARN] {warn}", file=sys.stderr)
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        hub = report["antigravity_hub"]
+        mem = report["memory"]
+        pwr = report["power"]
+        print(
+            f"status={report['status']} | "
+            f"mem_avail={mem.get('mem_available_mb')}MiB | "
+            f"bat={pwr.get('battery_percent')}% ({pwr.get('battery_status')}) | "
+            f"backup={report['backup'].get('result')} | "
+            f"hub={hub.get('mode')} | "
+            f"warnings={len(warnings)}"
+        )
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

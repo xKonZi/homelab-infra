@@ -1,0 +1,11 @@
+# Managed by Ansible
+[Unit]
+Description=Run Homelab Healthcheck at 06:15, 12:15, and 18:15
+
+[Timer]
+OnCalendar={{ agent_host_healthcheck_schedule }}
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

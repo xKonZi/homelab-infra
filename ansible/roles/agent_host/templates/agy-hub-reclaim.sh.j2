@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Managed by Ansible
+set -euo pipefail
+
+DRY_RUN=0
+FORCE=0
+
+for arg in "$@"; do
+  case "${arg}" in
+    --dry-run) DRY_RUN=1 ;;
+    --force) FORCE=1 ;;
+    -h|--help)
+      echo "Usage: agy-hub-reclaim [--dry-run] [--force]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: ${arg}" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if systemctl --user is-active --quiet antigravity-hub.service; then
+  echo "antigravity-hub.service is already active and managed by systemd."
+  exit 0
+fi
+
+PIDS="$(pgrep -u "${USER}" -f 'language_server.*--workspace_id agy-hub-ssh' || true)"
+
+if [[ "${DRY_RUN}" -eq 1 ]]; then
+  echo "[dry-run] antigravity-hub.service is inactive."
+  if [[ -n "${PIDS}" ]]; then
+    echo "[dry-run] Would send SIGTERM to detached language_server PID(s): ${PIDS//$'\n'/ }"
+  else
+    echo "[dry-run] No detached language_server PID found."
+  fi
+  echo "[dry-run] Would run: systemctl --user start antigravity-hub.service"
+  exit 0
+fi
+
+if [[ -n "${PIDS}" && "${FORCE}" -eq 0 ]]; then
+  if [[ ! -t 0 ]]; then
+    echo "Non-interactive shell detected. Re-run with --force to reclaim detached PID(s): ${PIDS//$'\n'/ }" >&2
+    exit 1
+  fi
+  echo "Detached language_server PID(s) found: ${PIDS//$'\n'/ }"
+  read -r -p "Active SSH/Remote Control sessions will briefly reconnect. Continue? [y/N] " reply
+  if [[ ! "${reply}" =~ ^[Yy]$ ]]; then
+    echo "Aborted."
+    exit 0
+  fi
+fi
+
+if [[ -n "${PIDS}" ]]; then
+  echo "Stopping detached language_server PID(s): ${PIDS//$'\n'/ }"
+  # shellcheck disable=SC2086
+  kill -TERM ${PIDS} 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    remaining="$(pgrep -u "${USER}" -f 'language_server.*--workspace_id agy-hub-ssh' || true)"
+    if [[ -z "${remaining}" ]]; then
+      break
+    fi
+    sleep 0.5
+  done
+  remaining="$(pgrep -u "${USER}" -f 'language_server.*--workspace_id agy-hub-ssh' || true)"
+  if [[ -n "${remaining}" ]]; then
+    echo "Detached process did not exit cleanly within 10s: ${remaining//$'\n'/ }" >&2
+    exit 1
+  fi
+fi
+
+systemctl --user start antigravity-hub.service
+systemctl --user status antigravity-hub.service --no-pager

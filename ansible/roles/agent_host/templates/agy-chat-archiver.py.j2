@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+# Managed by Ansible
+"""Archive inactive completed Antigravity conversations via ConversationService."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+DEFAULT_INACTIVE_DAYS = {{ agent_host_chat_archiver_inactive_days }}
+ARCHIVE_PREFIXES = {{ agent_host_chat_archiver_prefixes | to_json }}
+DAEMON_DIR = Path.home() / ".gemini" / "antigravity" / "daemon"
+
+
+def is_pid_alive(pid: int) -> bool:
+    """Check whether a process ID currently exists."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def discover_daemon() -> dict[str, Any] | None:
+    """Find a live language_server daemon discovery file."""
+    if not DAEMON_DIR.is_dir():
+        return None
+    for json_path in sorted(DAEMON_DIR.glob("ls_*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            data = json.loads(json_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        pid = data.get("pid")
+        http_port = data.get("httpPort")
+        csrf_token = data.get("csrfToken")
+        if (
+            isinstance(pid, int)
+            and pid > 0
+            and is_pid_alive(pid)
+            and isinstance(http_port, int)
+            and http_port > 0
+            and isinstance(csrf_token, str)
+            and csrf_token
+        ):
+            return {"pid": pid, "http_port": http_port, "csrf_token": csrf_token}
+    return None
+
+
+def call_conversation_service(
+    http_port: int,
+    csrf_token: str,
+    method: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Call a Connect HTTP+JSON method on ConversationService."""
+    url = f"http://127.0.0.1:{http_port}/product.v1.ConversationService/{method}"
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Connect-Protocol-Version": "1",
+            "x-antigravity-csrf-token": csrf_token,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        raw = resp.read().decode("utf-8")
+        return json.loads(raw) if raw else {}
+
+
+def parse_rfc3339(ts: str) -> dt.datetime | None:
+    """Parse RFC 3339 timestamp into an aware UTC datetime."""
+    if not ts:
+        return None
+    normalized = ts[:-1] + "+00:00" if ts.endswith("Z") else ts
+    try:
+        parsed = dt.datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def should_archive(conv: dict[str, Any], cutoff: dt.datetime) -> tuple[bool, str]:
+    """Evaluate strict safety criteria for archiving a conversation."""
+    annotations = conv.get("annotations") or {}
+    state = conv.get("state") or {}
+
+    if annotations.get("archived"):
+        return False, ""
+    if annotations.get("pinned"):
+        return False, ""
+    if state.get("runState") != "RUN_STATE_IDLE":
+        return False, ""
+
+    title = (annotations.get("title") or state.get("summary") or "").strip()
+    if not any(title.startswith(prefix) for prefix in ARCHIVE_PREFIXES):
+        return False, ""
+
+    updated_at = parse_rfc3339(state.get("updateTime", ""))
+    if updated_at is None or updated_at > cutoff:
+        return False, ""
+
+    return True, title
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Archive completed inactive Antigravity conversations.")
+    parser.add_argument("--dry-run", action="store_true", help="List candidates without archiving")
+    parser.add_argument("--days", type=int, default=DEFAULT_INACTIVE_DAYS, help="Inactivity threshold in days")
+    parser.add_argument("--json", action="store_true", help="Print JSON summary to stdout")
+    args = parser.parse_args()
+
+    daemon = discover_daemon()
+    if daemon is None:
+        summary = {"status": "skipped", "reason": "no live language_server daemon", "checked": 0, "archived": []}
+        if args.json:
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        else:
+            print("No live language_server daemon found; skipping chat archiver.")
+        return 0
+
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=args.days)
+    conversations: list[dict[str, Any]] = []
+    page_token = ""
+
+    while True:
+        req_payload: dict[str, Any] = {"pageSize": 100, "includeArchived": False}
+        if page_token:
+            req_payload["pageToken"] = page_token
+        try:
+            resp = call_conversation_service(
+                daemon["http_port"],
+                daemon["csrf_token"],
+                "ListConversations",
+                req_payload,
+            )
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            print(f"ListConversations failed: {exc}", file=sys.stderr)
+            return 1
+
+        conversations.extend(resp.get("conversations") or [])
+        page_token = resp.get("nextPageToken") or ""
+        if not page_token:
+            break
+
+    candidates: list[dict[str, str]] = []
+    for conv in conversations:
+        ok, title = should_archive(conv, cutoff)
+        conv_id = conv.get("id")
+        if ok and conv_id:
+            candidates.append({"id": conv_id, "title": title})
+
+    archived: list[dict[str, str]] = []
+    if not args.dry_run:
+        for item in candidates:
+            try:
+                call_conversation_service(
+                    daemon["http_port"],
+                    daemon["csrf_token"],
+                    "UpdateConversation",
+                    {"conversationId": item["id"], "annotations": {"archived": True}},
+                )
+                archived.append(item)
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                print(f"Failed to archive {item['id']}: {exc}", file=sys.stderr)
+
+    result = {
+        "status": "dry-run" if args.dry_run else "ok",
+        "days": args.days,
+        "checked": len(conversations),
+        "candidates": candidates,
+        "archived": archived,
+    }
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        action = "would archive" if args.dry_run else "archived"
+        count = len(candidates) if args.dry_run else len(archived)
+        print(f"Checked {len(conversations)} conversations; {action} {count}.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,11 @@
+# Managed by Ansible
+[Unit]
+Description=Run Antigravity Chat Archiver Daily
+
+[Timer]
+OnCalendar={{ agent_host_chat_archiver_schedule }}
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

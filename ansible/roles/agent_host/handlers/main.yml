@@ -13,3 +13,15 @@
     - agent_host_enabled | bool
     - agent_host_hub_service_enabled | bool
     - (agent_host_hub_binaries.matched | default(0) | int) > 0
+
+- name: Reload user systemd daemon
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  become: false
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}/bus"
+  when:
+    - agent_host_enabled | bool
+    - agent_host_automations_enabled | bool

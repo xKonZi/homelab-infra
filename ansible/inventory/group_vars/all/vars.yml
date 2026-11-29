@@ -82,6 +82,22 @@ agent_host_workspace_dirs:
 agent_host_hub_service_enabled: true
 agent_host_hub_memory_high: "2G"
 agent_host_hub_memory_max: "3G"
+agent_host_automations_enabled: true
+agent_host_healthcheck_schedule: "*-*-* 06,12,18:15:00"
+agent_host_healthcheck_disk_warn_percent: 85
+agent_host_healthcheck_disk_paths:
+  - /
+  - /srv
+agent_host_hub_keep_versions: 2
+agent_host_chat_archiver_enabled: true
+agent_host_chat_archiver_schedule: "*-*-* 04:00:00"
+agent_host_chat_archiver_inactive_days: 7
+agent_host_chat_archiver_prefixes:
+  - "✅"
+  - "[DONE]"
+agent_host_reflect_collect_enabled: true
+agent_host_reflect_collect_schedule: "Sun *-*-* 23:55:00"
+agent_host_reflect_collect_script: "/home/{{ admin_user }}/konzi-core/scripts/reflect_collect.py"
 
 # Battery UPS & power management (Lenovo G580)
 power_enabled: true

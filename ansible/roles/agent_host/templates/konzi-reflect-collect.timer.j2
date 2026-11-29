@@ -1,0 +1,10 @@
+# Managed by Ansible
+[Unit]
+Description=Collect Weekly KonZi Reflect Metrics Every Sunday at 23:55
+
+[Timer]
+OnCalendar={{ agent_host_reflect_collect_schedule }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

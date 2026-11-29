@@ -1,0 +1,9 @@
+# Managed by Ansible
+[Unit]
+Description=Collect Weekly KonZi Reflect Metrics (Zero LLM Tokens)
+ConditionPathExists={{ agent_host_reflect_collect_script }}
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {{ agent_host_reflect_collect_script }} --write
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
