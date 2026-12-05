@@ -41,7 +41,8 @@ homelab-infra/
 │   ├── w0-ubuntu-install-runbook.md     # Ręczna instalacja Ubuntu 24.04 LTS na G580
 │   ├── w0-verification-checklist.md     # Testy odbiorcze po wdrożeniu Etapu W0
 │   ├── w1-agent-host-runbook.md         # Wdrożenie hosta agentowego 24/7 (Etap W1)
-│   └── w1-verification-checklist.md     # Testy odbiorcze Etapu W1
+│   ├── w1-verification-checklist.md     # Testy odbiorcze Etapu W1
+│   └── w1-audit-report.md               # Raport z 7-dniowego audytu workflowu W1 (GO dla W2)
 ├── ansible/
 │   ├── ansible.cfg
 │   ├── requirements.yml
