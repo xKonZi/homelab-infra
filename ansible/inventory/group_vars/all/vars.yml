@@ -95,6 +95,10 @@ agent_host_chat_archiver_inactive_days: 7
 agent_host_chat_archiver_prefixes:
   - "✅"
   - "[DONE]"
+  - "Weekly Reflect"
+  - "Weekly KonZi Reflect"
+agent_host_chat_archiver_summary_substrings:
+  - "skills/reflect/SKILL.md and execute Mode A"
 agent_host_reflect_collect_enabled: true
 agent_host_reflect_collect_schedule: "Sun *-*-* 23:55:00"
 agent_host_reflect_collect_script: "/home/{{ admin_user }}/konzi-core/scripts/reflect_collect.py"

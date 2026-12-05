@@ -16,6 +16,7 @@ from typing import Any
 
 DEFAULT_INACTIVE_DAYS = {{ agent_host_chat_archiver_inactive_days }}
 ARCHIVE_PREFIXES = {{ agent_host_chat_archiver_prefixes | to_json }}
+ARCHIVE_SUMMARY_SUBSTRINGS = {{ agent_host_chat_archiver_summary_substrings | to_json }}
 DAEMON_DIR = Path.home() / ".gemini" / "antigravity" / "daemon"
 
 
@@ -93,27 +94,39 @@ def parse_rfc3339(ts: str) -> dt.datetime | None:
     return parsed.astimezone(dt.timezone.utc)
 
 
-def should_archive(conv: dict[str, Any], cutoff: dt.datetime) -> tuple[bool, str]:
+def should_archive(conv: dict[str, Any], cutoff: dt.datetime) -> tuple[bool, str, str]:
     """Evaluate strict safety criteria for archiving a conversation."""
     annotations = conv.get("annotations") or {}
     state = conv.get("state") or {}
 
     if annotations.get("archived"):
-        return False, ""
+        return False, "", ""
     if annotations.get("pinned"):
-        return False, ""
+        return False, "", ""
     if state.get("runState") != "RUN_STATE_IDLE":
-        return False, ""
+        return False, "", ""
 
-    title = (annotations.get("title") or state.get("summary") or "").strip()
-    if not any(title.startswith(prefix) for prefix in ARCHIVE_PREFIXES):
-        return False, ""
+    summary = (state.get("summary") or "").strip()
+    title = (annotations.get("title") or summary).strip()
+
+    reason = ""
+    for prefix in ARCHIVE_PREFIXES:
+        if title.startswith(prefix):
+            reason = f"prefix:{prefix}"
+            break
+    if not reason:
+        for needle in ARCHIVE_SUMMARY_SUBSTRINGS:
+            if needle in summary:
+                reason = f"summary:{needle}"
+                break
+    if not reason:
+        return False, "", ""
 
     updated_at = parse_rfc3339(state.get("updateTime", ""))
     if updated_at is None or updated_at > cutoff:
-        return False, ""
+        return False, "", ""
 
-    return True, title
+    return True, title, reason
 
 
 def main() -> int:
@@ -158,10 +171,10 @@ def main() -> int:
 
     candidates: list[dict[str, str]] = []
     for conv in conversations:
-        ok, title = should_archive(conv, cutoff)
+        ok, title, reason = should_archive(conv, cutoff)
         conv_id = conv.get("id")
         if ok and conv_id:
-            candidates.append({"id": conv_id, "title": title})
+            candidates.append({"id": conv_id, "title": title, "reason": reason})
 
     archived: list[dict[str, str]] = []
     if not args.dry_run:
