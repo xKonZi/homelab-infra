@@ -16,6 +16,36 @@
       tags:
         - always
 
+    - name: Check encrypted SOPS secrets file exists on control node
+      ansible.builtin.stat:
+        path: "{{ homelab_sops_secrets_file }}"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      register: homelab_sops_secrets_stat
+      tags:
+        - always
+
+    - name: Abort if encrypted SOPS secrets file is missing
+      ansible.builtin.assert:
+        that:
+          - homelab_sops_secrets_stat.stat.exists
+          - homelab_sops_secrets_stat.stat.size > 0
+        fail_msg: >-
+          Encrypted SOPS secrets file not found at '{{ homelab_sops_secrets_file }}'.
+          Ensure the private ~/ops repository is cloned and secops/homelab/g580.sops.yml
+          is encrypted with SOPS + age (or override via HOMELAB_SOPS_SECRETS_FILE / -e homelab_sops_secrets_file=...).
+      tags:
+        - always
+
+    - name: Load encrypted SOPS secrets from private ops repository
+      community.sops.load_vars:
+        file: "{{ homelab_sops_secrets_file }}"
+        expressions: evaluate-on-load
+      no_log: true
+      tags:
+        - always
+
   roles:
     - role: base
       tags:

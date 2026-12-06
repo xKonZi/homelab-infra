@@ -27,7 +27,7 @@ Projekt stanowi fundament infrastruktury **Etapów W0–W1** pod lekkie usługi 
 | **Kontenery** | Oficjalne repo Docker CE + `docker-compose-plugin`, rotacja logów (`10m` x 3), `live-restore: true` |
 | **Host agentowy (W1)** | Natywny `language_server` 24/7 bez GUI/`Xvfb` (`systemd --user` + `linger`, dynamiczny wrapper, limity cgroup RAM `2G`/`3G`), narzędzia `gh`/`jq`/`nodejs`/`pipx`/`python3-venv`/`ripgrep`, katalogi `~/projects`, `~/ops`, `~/life` |
 | **Backupy** | `Restic` + `rclone` na Google Drive (`homelab-backups/g580/restic`), ścieżki `/srv`, `/etc`, `/home/<user>` (z wykluczeniem cache i `.antigravity-hub-server`), szyfrowanie po stronie klienta, codzienny `systemd timer` (`03:30`) |
-| **Sekrety (W0–W1)** | Zero sekretów w repo (`.gitignore` + `.example`); docelowa migracja na `SOPS + age` w Etapie W2 |
+| **Sekrety (W2.0)** | `SOPS + age` (`community.sops`), zaszyfrowany plik `~/ops/secops/homelab/g580.sops.yml` w prywatnym repo `ops`, klucz prywatny wyłącznie na Arch PC (zero sekretów i ciphertextu w publicznym repo) |
 
 ---
 
@@ -73,10 +73,10 @@ homelab-infra/
 ## Szybki start (Etap W0 w 2 fazach + W1)
 
 1. Zainstaluj bazowy system na Lenovo G580 zgodnie z [docs/w0-ubuntu-install-runbook.md](docs/w0-ubuntu-install-runbook.md).
-2. Na stacji roboczej (Arch PC) przygotuj lokalne pliki nieśledzone przez Git na bazie szablonów `.example`:
-   - `ansible/inventory/hosts.yml`
-   - `ansible/inventory/group_vars/all/secrets.yml`
-   - `ansible/files/rclone.conf` (token OAuth dla Google Drive z własnym klientem `Desktop app` z Google Cloud i zakresem `drive.file`)
+2. Na stacji roboczej (Arch PC) zainstaluj wymagane kolekcje Ansible (`ansible-galaxy collection install -r ansible/requirements.yml`) oraz przygotuj konfigurację i sekrety:
+   - `ansible/inventory/hosts.yml` (lokalne, nieśledzone przez Git — na bazie `hosts.yml.example`)
+   - `~/ops/secops/homelab/g580.sops.yml` (zaszyfrowane przez `SOPS + age` w prywatnym repo `ops` według schematu `ansible/inventory/group_vars/all/secrets.yml.example`)
+   - `ansible/files/rclone.conf` (lokalne, nieśledzone przez Git — token OAuth dla Google Drive z własnym klientem `Desktop app` z Google Cloud i zakresem `drive.file`)
 3. **Faza 1 (po tymczasowym IP w LAN):** uruchom `bootstrap.yml`, aby skonfigurować system bazowy, wolumeny LVM i zainstalować Tailscale:
    ```bash
    cd ansible

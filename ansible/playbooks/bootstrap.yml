@@ -21,6 +21,6 @@
         msg: >-
           Bootstrap complete. Next: SSH into g580 and run 'sudo tailscale up',
           authorize the node in your browser, verify 'ssh g580' over Tailscale,
-          prepare secrets.yml + rclone.conf, and then run 'ansible-playbook playbooks/site.yml -K'.
+          prepare SOPS secrets (~/ops/secops/homelab/g580.sops.yml) + rclone.conf, and then run 'ansible-playbook playbooks/site.yml -K'.
       tags:
         - always
