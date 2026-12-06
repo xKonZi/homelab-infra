@@ -4,6 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
     image: homelab-caddy:2.11-cloudflare
+    pull_policy: never
     container_name: caddy
     restart: unless-stopped
     mem_limit: 256m

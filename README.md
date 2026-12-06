@@ -28,6 +28,7 @@ Projekt stanowi fundament infrastruktury **Etapów W0–W1** pod lekkie usługi 
 | **Host agentowy (W1)** | Natywny `language_server` 24/7 bez GUI/`Xvfb` (`systemd --user` + `linger`, dynamiczny wrapper, limity cgroup RAM `2G`/`3G`), narzędzia `gh`/`jq`/`nodejs`/`pipx`/`python3-venv`/`ripgrep`, katalogi `~/projects`, `~/ops`, `~/life` |
 | **Backupy** | `Restic` + `rclone` na Google Drive (`homelab-backups/g580/restic`), ścieżki `/srv`, `/etc`, `/home/<user>` (z wykluczeniem cache i `.antigravity-hub-server`), szyfrowanie po stronie klienta, codzienny `systemd timer` (`03:30`) |
 | **Sekrety (W2.0)** | `SOPS + age` (`community.sops`), zaszyfrowany plik `~/ops/secops/homelab/g580.sops.yml` w prywatnym repo `ops`, klucz prywatny wyłącznie na Arch PC (zero sekretów i ciphertextu w publicznym repo) |
+| **Reverse proxy (W2.1)** | `Caddy` (`caddy:2.11-alpine` + `caddy-dns/cloudflare`), certyfikat wildcard `*.home.konzi.dev` (Let's Encrypt DNS-01), nasłuch wyłącznie na `tailscale0` (`80/443`), drop-in `wait-tailscale.conf` w Dockerze, sieć `proxy`, modularny `conf.d/` |
 
 ---
 
@@ -63,9 +64,17 @@ homelab-infra/
 │       ├── security/
 │       ├── docker/
 │       ├── agent_host/
-│       └── backup/
+│       ├── backup/
+│       └── caddy/
 └── stacks/
-    └── README.md                        # Przyszłe stosy Docker Compose (Etap W2)
+    ├── README.md                        # Zasady Zero Trust i indeks stosów Docker Compose (Etap W2)
+    └── caddy/                           # Faza W2.1: Caddy + Cloudflare DNS-01 (wildcard *.home.konzi.dev)
+        ├── Dockerfile
+        ├── compose.yml
+        ├── Caddyfile
+        ├── .env.example
+        └── conf.d/
+            └── 00-status.caddy
 ```
 
 ---
@@ -94,5 +103,5 @@ homelab-infra/
 
 ## Autorstwo
 
-- **KonZi (`Konrad`)**: architektura systemu (W0–W1), decyzje projektowe (LVM bez LUKS, Zero Trust na `tailscale0`, dwufazowy bootstrap, strategia backupów, headless host agentowy 24/7), ręczna implementacja zmian w Ansible (W1: `AllowTcpForwarding`, rozszerzenie backupu Restic, zmienne i szablony roli `agent_host`), przeglądy kodu, wdrożenie na sprzęcie i pełne testy odbiorcze.
-- **Antigravity**: wygenerowanie struktury bazowych ról W0, współprojektowanie architektury W1, zadań/handlerów roli `agent_host`, szablonów konfiguracyjnych oraz dokumentacji roboczej pod nadzorem i według specyfikacji KonZiego.
+- **KonZi (`Konrad`)**: architektura systemu (W0–W2, ADR-012), decyzje projektowe (LVM bez LUKS, Zero Trust na `tailscale0`, dwufazowy bootstrap, strategia backupów, headless host agentowy 24/7, 3 Tiery sieciowe), ręczna implementacja zmian w Ansible (W1) i konfiguracji Cloudflare DNS/API + SOPS oraz plików stosu `stacks/caddy/` (W2.1), przeglądy kodu, wdrożenie na sprzęcie i pełne testy odbiorcze.
+- **Antigravity**: wygenerowanie struktury bazowych ról W0, współprojektowanie architektury W1–W2, zadań/handlerów ról `agent_host` i `caddy`, drop-inu `wait-tailscale`, reguł UFW, szablonów konfiguracyjnych oraz dokumentacji roboczej pod nadzorem i według specyfikacji KonZiego.

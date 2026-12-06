@@ -95,5 +95,6 @@
       community.docker.docker_compose_v2:
         project_src: "{{ caddy_stack_dir }}"
         build: policy
+        pull: never
         state: present
       when: not ansible_check_mode or caddy_compose_file_stat.stat.exists
