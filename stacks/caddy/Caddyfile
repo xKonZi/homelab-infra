@@ -1,0 +1,17 @@
+# Main reverse proxy configuration for Tier 1 (*.home.konzi.dev, ADR-012)
+# Wildcard TLS prevents internal service names from leaking into public CT logs.
+
+*.home.konzi.dev {
+    tls {
+        dns cloudflare {env.CF_API_TOKEN}
+        resolvers 1.1.1.1 1.0.0.1
+    }
+
+    # Per-service routing snippets deployed by subsequent stacks (W2.2-W2.4)
+    import /etc/caddy/conf.d/*.caddy
+
+    # Drop connections for unknown subdomains without revealing service details
+    handle {
+        abort
+    }
+}

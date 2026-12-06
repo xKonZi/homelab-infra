@@ -121,3 +121,18 @@ power_ups_shutdown_threshold_percent: 20
 power_ups_check_interval_seconds: 60
 # G580 ACPI reports ENERGY_* in 10 uWh units (4884000 = 48.84 Wh) instead of standard 1 uWh.
 power_energy_scale_divisor: 100000
+
+# Reverse proxy — Caddy + Cloudflare DNS-01 (Stage W2.1, ADR-012)
+caddy_enabled: true
+caddy_stack_dir: /srv/stacks/caddy
+caddy_local_stack_dir: "{{ playbook_dir }}/../../stacks/caddy"
+caddy_ufw_rules:
+  - port: 80
+    proto: tcp
+    comment: Caddy HTTP over Tailscale only
+  - port: 443
+    proto: tcp
+    comment: Caddy HTTPS over Tailscale only
+  - port: 443
+    proto: udp
+    comment: Caddy HTTP/3 QUIC over Tailscale only

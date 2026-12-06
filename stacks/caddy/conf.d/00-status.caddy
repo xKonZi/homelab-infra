@@ -1,0 +1,6 @@
+# Lightweight verification endpoint for Stage W2.1 (Caddy + wildcard TLS check)
+@status host status.home.konzi.dev
+handle @status {
+    header Content-Type "text/plain; charset=utf-8"
+    respond "homelab g580 - Caddy TLS OK" 200
+}

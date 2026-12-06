@@ -53,6 +53,19 @@
     proto: tcp
     comment: SSH over Tailscale only
 
+- name: Allow HTTP/HTTPS traffic to Caddy strictly over Tailscale interface
+  community.general.ufw:
+    rule: allow
+    interface: "{{ tailscale_interface }}"
+    direction: in
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    comment: "{{ item.comment }}"
+  loop: "{{ caddy_ufw_rules | default([]) }}"
+  loop_control:
+    label: "{{ item.port }}/{{ item.proto }} on {{ tailscale_interface }}"
+  when: caddy_enabled | default(false) | bool
+
 - name: Set UFW default outgoing policy to allow
   community.general.ufw:
     direction: outgoing

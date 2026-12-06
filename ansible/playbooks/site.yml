@@ -71,3 +71,6 @@
     - role: backup
       tags:
         - backup
+    - role: caddy
+      tags:
+        - caddy

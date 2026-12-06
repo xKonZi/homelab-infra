@@ -1,0 +1,99 @@
+---
+- name: Deploy Caddy reverse proxy stack with Cloudflare DNS-01
+  when: caddy_enabled | bool
+  block:
+    - name: Validate Cloudflare DNS API token is configured
+      ansible.builtin.assert:
+        that:
+          - cloudflare_dns_api_token is defined
+          - cloudflare_dns_api_token | string | length > 0
+          - cloudflare_dns_api_token != "CHANGE_ME_CLOUDFLARE_DNS_API_TOKEN"
+        fail_msg: >-
+          Cloudflare DNS API token is missing or still uses the placeholder value.
+          Add cloudflare_dns_api_token to '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          (or pass --skip-tags caddy).
+
+    - name: Check if Caddy compose.yml is already deployed on host
+      ansible.builtin.stat:
+        path: "{{ caddy_stack_dir }}/compose.yml"
+      register: caddy_compose_file_stat
+      check_mode: false
+
+    - name: Ensure base stack directories exist for Caddy
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0755"
+      loop:
+        - /srv/stacks
+        - "{{ caddy_stack_dir }}"
+        - "{{ caddy_stack_dir }}/conf.d"
+
+    - name: Ensure Caddy TLS data directory exists with restricted permissions
+      ansible.builtin.file:
+        path: "{{ caddy_stack_dir }}/data"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Ensure Caddy runtime config directory exists
+      ansible.builtin.file:
+        path: "{{ caddy_stack_dir }}/config"
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Deploy Caddy Dockerfile
+      ansible.builtin.copy:
+        src: "{{ caddy_local_stack_dir }}/Dockerfile"
+        dest: "{{ caddy_stack_dir }}/Dockerfile"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      notify: Rebuild and recreate Caddy stack
+
+    - name: Deploy Caddy Docker Compose manifest
+      ansible.builtin.copy:
+        src: "{{ caddy_local_stack_dir }}/compose.yml"
+        dest: "{{ caddy_stack_dir }}/compose.yml"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+
+    - name: Deploy Caddy main Caddyfile
+      ansible.builtin.copy:
+        src: "{{ caddy_local_stack_dir }}/Caddyfile"
+        dest: "{{ caddy_stack_dir }}/Caddyfile"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      notify: Reload Caddy configuration
+
+    - name: Deploy Caddy default status endpoint snippet
+      ansible.builtin.copy:
+        src: "{{ caddy_local_stack_dir }}/conf.d/00-status.caddy"
+        dest: "{{ caddy_stack_dir }}/conf.d/00-status.caddy"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      notify: Reload Caddy configuration
+
+    - name: Deploy Caddy environment file with Tailscale IP and Cloudflare token
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ caddy_stack_dir }}/.env"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Build and start Caddy reverse proxy stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ caddy_stack_dir }}"
+        build: policy
+        state: present
+      when: not ansible_check_mode or caddy_compose_file_stat.stat.exists

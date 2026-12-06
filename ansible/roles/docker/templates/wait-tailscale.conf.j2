@@ -1,0 +1,9 @@
+# Managed by Ansible (homelab-infra)
+# Ensure {{ tailscale_interface }} has an IPv4 address before Docker starts
+# containers bound to the Tailscale IP.
+[Unit]
+After=tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+ExecStartPre=/bin/sh -c 'for i in $(/usr/bin/seq 1 30); do /usr/sbin/ip -4 addr show {{ tailscale_interface }} 2>/dev/null | /usr/bin/grep -q "inet " && exit 0; /usr/bin/sleep 1; done; exit 0'
