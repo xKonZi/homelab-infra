@@ -221,6 +221,15 @@
         - agent_host_automations_enabled | bool
         - agent_host_reflect_collect_enabled | bool
 
+    - name: Check if konzi-reflect-remind user timer unit exists on host
+      ansible.builtin.stat:
+        path: "/home/{{ admin_user }}/.config/systemd/user/konzi-reflect-remind.timer"
+      register: agent_host_reflect_remind_timer_stat
+      check_mode: false
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_reflect_remind_enabled | bool
+
     - name: Enable and start konzi-reflect-remind user timer
       ansible.builtin.systemd_service:
         name: konzi-reflect-remind.timer
@@ -235,3 +244,4 @@
       when:
         - agent_host_automations_enabled | bool
         - agent_host_reflect_remind_enabled | bool
+        - not ansible_check_mode or agent_host_reflect_remind_timer_stat.stat.exists
