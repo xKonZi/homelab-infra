@@ -35,6 +35,14 @@
         - (power_conservation_current.content | b64decode | trim) != ('1' if (power_conservation_mode_enabled | bool) else '0')
       changed_when: true
 
+    - name: Ensure /var/lib/battery-ups-guard state directory exists
+      ansible.builtin.file:
+        path: /var/lib/battery-ups-guard
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
     - name: Deploy battery UPS safe-shutdown guard script
       ansible.builtin.template:
         src: battery-ups-guard.sh.j2

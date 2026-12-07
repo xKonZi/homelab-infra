@@ -1,0 +1,29 @@
+# Managed by Ansible (homelab-infra, role: ntfy) — do not edit manually
+base-url: "{{ ntfy_base_url }}"
+listen-http: ":8080"
+behind-proxy: true
+
+# Persistent SQLite auth database (backed up by Restic)
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+enable-login: true
+enable-signup: false
+
+# Message cache (buffer for temporary Tailscale disconnects; excluded from Restic)
+cache-file: "/var/cache/ntfy/cache.db"
+cache-duration: "{{ ntfy_cache_duration }}"
+
+# Declarative users (<username>:<bcrypt-hash>:<role>)
+auth-users:
+  - "{{ ntfy_admin_user }}:{{ ntfy_admin_password_hash }}:admin"
+  - "{{ ntfy_service_user }}:{{ ntfy_g580_password_hash }}:user"
+
+# Least-privilege topic ACLs (<username>:<topic>:<access>)
+auth-access:
+  - "{{ ntfy_service_user }}:{{ ntfy_topics.alerts }}:wo"
+  - "{{ ntfy_service_user }}:{{ ntfy_topics.jobs }}:wo"
+  - "{{ ntfy_service_user }}:{{ ntfy_topics.reminders }}:wo"
+
+# Static access tokens (<username>:<token>[:<label>])
+auth-tokens:
+  - "{{ ntfy_service_user }}:{{ ntfy_g580_token }}:{{ ntfy_service_user }}-homelab-notify"

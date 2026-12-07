@@ -24,6 +24,8 @@ KEEP_VERSIONS = {{ agent_host_hub_keep_versions }}
 STATE_FILE = Path.home() / ".local" / "state" / "homelab-health" / "latest.json"
 DAEMON_DIR = Path.home() / ".gemini" / "antigravity" / "daemon"
 HUB_BIN_DIR = Path.home() / ".antigravity-hub-server" / "bin"
+NOTIFY_SCRIPT = Path("{{ ntfy_notify_script_path }}")
+NOTIFY_TOPIC = "{{ ntfy_topics.alerts }}"
 
 
 def parse_uevent(path: Path) -> dict[str, str]:
@@ -326,6 +328,52 @@ def check_antigravity_hub(warnings: list[str], dry_run: bool, no_prune: bool) ->
     }
 
 
+def load_previous_state() -> tuple[str | None, list[str]]:
+    """Read previous healthcheck status and warnings without failing on missing/corrupt state."""
+    if not STATE_FILE.is_file():
+        return None, []
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, []
+    if not isinstance(data, dict):
+        return None, []
+    prev_status = data.get("status")
+    raw_warnings = data.get("warnings")
+    prev_warnings = [str(w) for w in raw_warnings] if isinstance(raw_warnings, list) else []
+    return (str(prev_status) if prev_status is not None else None), prev_warnings
+
+
+def send_notification(title: str, message: str, priority: str, tags: str) -> None:
+    """Publish a non-fatal alert/recovery notification via homelab-notify."""
+    if not NOTIFY_SCRIPT.is_file():
+        return
+    try:
+        proc = subprocess.run(
+            [
+                str(NOTIFY_SCRIPT),
+                "-t",
+                NOTIFY_TOPIC,
+                "-p",
+                priority,
+                "-g",
+                tags,
+                "-T",
+                title,
+                message,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = proc.stderr.strip() or f"exit={proc.returncode}"
+            print(f"[WARN] Failed to send ntfy notification: {detail}", file=sys.stderr)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[WARN] Failed to send ntfy notification: {exc}", file=sys.stderr)
+
+
 def write_state_atomic(payload: dict[str, Any]) -> None:
     """Write healthcheck JSON state atomically."""
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -339,7 +387,10 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Print full JSON report to stdout")
     parser.add_argument("--dry-run", action="store_true", help="Do not write state file or delete binaries")
     parser.add_argument("--no-prune", action="store_true", help="Skip pruning old language_server binaries")
+    parser.add_argument("--no-notify", action="store_true", help="Skip sending ntfy notifications")
     args = parser.parse_args()
+
+    prev_status, prev_warnings = load_previous_state()
 
     warnings: list[str] = []
     report: dict[str, Any] = {
@@ -360,6 +411,22 @@ def main() -> int:
 
     if not args.dry_run:
         write_state_atomic(report)
+        if not args.no_notify:
+            if warnings and (prev_status != "warn" or set(warnings) != set(prev_warnings)):
+                body = "\n".join(f"- {warn}" for warn in warnings)
+                send_notification(
+                    title="Healthcheck: Ostrzeżenia na {{ server_hostname }}",
+                    message=body,
+                    priority="high",
+                    tags="warning,desktop_computer",
+                )
+            elif not warnings and prev_status == "warn":
+                send_notification(
+                    title="Healthcheck: {{ server_hostname }} wrócił do OK",
+                    message="Wszystkie kontrole zdrowotności na {{ server_hostname }} wróciły do normy.",
+                    priority="low",
+                    tags="white_check_mark,desktop_computer",
+                )
 
     for warn in warnings:
         print(f"[WARN] {warn}", file=sys.stderr)

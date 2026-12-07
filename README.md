@@ -29,6 +29,7 @@ Projekt stanowi fundament infrastruktury **Etapów W0–W1** pod lekkie usługi 
 | **Backupy** | `Restic` + `rclone` na Google Drive (`homelab-backups/g580/restic`), ścieżki `/srv`, `/etc`, `/home/<user>` (z wykluczeniem cache i `.antigravity-hub-server`), szyfrowanie po stronie klienta, codzienny `systemd timer` (`03:30`) |
 | **Sekrety (W2.0)** | `SOPS + age` (`community.sops`), zaszyfrowany plik `~/ops/secops/homelab/g580.sops.yml` w prywatnym repo `ops`, klucz prywatny wyłącznie na Arch PC (zero sekretów i ciphertextu w publicznym repo) |
 | **Reverse proxy (W2.1)** | `Caddy` (`caddy:2.11-alpine` + `caddy-dns/cloudflare`), certyfikat wildcard `*.home.konzi.dev` (Let's Encrypt DNS-01), nasłuch wyłącznie na `tailscale0` (`80/443`), drop-in `wait-tailscale.conf` w Dockerze, sieć `proxy`, modularny `conf.d/` |
+| **Powiadomienia (W2.2)** | `ntfy` (`binwiederhier/ntfy:v2.38.3`, non-root, `read_only`, `deny-all`, za `ntfy.home.konzi.dev`), 3 tematy (`alerts`, `jobs`, `reminders`), wspólny nadajnik `homelab-notify`, alerty z odwołaniami (*recovery*) dla `Restic`, `UPS Guard` (histereza `5/5 min`), `homelab-healthcheck` oraz przypominajka `Weekly Reflect` (`20:00`) |
 
 ---
 
@@ -65,16 +66,21 @@ homelab-infra/
 │       ├── docker/
 │       ├── agent_host/
 │       ├── backup/
-│       └── caddy/
+│       ├── caddy/
+│       └── ntfy/
 └── stacks/
     ├── README.md                        # Zasady Zero Trust i indeks stosów Docker Compose (Etap W2)
-    └── caddy/                           # Faza W2.1: Caddy + Cloudflare DNS-01 (wildcard *.home.konzi.dev)
-        ├── Dockerfile
+    ├── caddy/                           # Faza W2.1: Caddy + Cloudflare DNS-01 (wildcard *.home.konzi.dev)
+    │   ├── Dockerfile
+    │   ├── compose.yml
+    │   ├── Caddyfile
+    │   ├── .env.example
+    │   └── conf.d/
+    │       ├── 00-status.caddy
+    │       └── 10-ntfy.caddy
+    └── ntfy/                            # Faza W2.2: prywatny serwer powiadomień push (ntfy.home.konzi.dev)
         ├── compose.yml
-        ├── Caddyfile
-        ├── .env.example
-        └── conf.d/
-            └── 00-status.caddy
+        └── server.yml.example
 ```
 
 ---
@@ -103,5 +109,5 @@ homelab-infra/
 
 ## Autorstwo
 
-- **KonZi (`Konrad`)**: architektura systemu (W0–W2, ADR-012), decyzje projektowe (LVM bez LUKS, Zero Trust na `tailscale0`, dwufazowy bootstrap, strategia backupów, headless host agentowy 24/7, 3 Tiery sieciowe), ręczna implementacja zmian w Ansible (W1) i konfiguracji Cloudflare DNS/API + SOPS oraz plików stosu `stacks/caddy/` (W2.1), przeglądy kodu, wdrożenie na sprzęcie i pełne testy odbiorcze.
-- **Antigravity**: wygenerowanie struktury bazowych ról W0, współprojektowanie architektury W1–W2, zadań/handlerów ról `agent_host` i `caddy`, drop-inu `wait-tailscale`, reguł UFW, szablonów konfiguracyjnych oraz dokumentacji roboczej pod nadzorem i według specyfikacji KonZiego.
+- **KonZi (`Konrad`)**: architektura systemu (W0–W2, ADR-012), decyzje projektowe (LVM bez LUKS, Zero Trust na `tailscale0`, dwufazowy bootstrap, strategia backupów, headless host agentowy 24/7, 3 Tiery sieciowe, kontrakt powiadomień W2.2), ręczna implementacja zmian w Ansible (W1) i konfiguracji Cloudflare DNS/API + SOPS oraz plików stosów `stacks/caddy/` (W2.1) i `stacks/ntfy/` (W2.2), przeglądy kodu, wdrożenie na sprzęcie i pełne testy odbiorcze.
+- **Antigravity**: wygenerowanie struktury bazowych ról W0, współprojektowanie architektury W1–W2, zadań/handlerów ról `agent_host`, `caddy` i `ntfy`, drop-inu `wait-tailscale`, reguł UFW, integracji alertów W1 (`Restic`, `UPS Guard`, `healthcheck`, przypominajka `Weekly Reflect`) oraz dokumentacji roboczej pod nadzorem i według specyfikacji KonZiego.

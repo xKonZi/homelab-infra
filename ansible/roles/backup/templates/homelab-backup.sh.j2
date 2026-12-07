@@ -1,11 +1,47 @@
 #!/usr/bin/env bash
 # Managed by Ansible
-set -euo pipefail
+set -Eeuo pipefail
 
 set -a
 # shellcheck source=/dev/null
 source /etc/restic/env
 set +a
+
+NOTIFY_BIN="{{ ntfy_notify_script_path }}"
+NOTIFY_TOPIC="{{ ntfy_topics.alerts }}"
+FAIL_MARKER="/var/lib/homelab-backup/last-failed"
+CURRENT_STEP="init"
+
+send_notify() {
+  local priority="$1"
+  local tags="$2"
+  local title="$3"
+  local message="$4"
+
+  if [[ -x "${NOTIFY_BIN}" ]]; then
+    "${NOTIFY_BIN}" \
+      -t "${NOTIFY_TOPIC}" \
+      -p "${priority}" \
+      -g "${tags}" \
+      -T "${title}" \
+      "${message}" || true
+  fi
+}
+
+on_error() {
+  local rc=$?
+  trap - ERR
+  mkdir -p "$(dirname "${FAIL_MARKER}")"
+  printf '%s step=%s rc=%s\n' "$(date --iso-8601=seconds)" "${CURRENT_STEP}" "${rc}" > "${FAIL_MARKER}"
+  send_notify \
+    "high" \
+    "rotating_light,floppy_disk" \
+    "Restic backup failed ({{ server_hostname }})" \
+    "Etap '${CURRENT_STEP}' zakończył się kodem ${rc}. Sprawdź logi: journalctl -u restic-backup.service"
+  exit "${rc}"
+}
+
+trap on_error ERR
 
 BACKUP_PATHS=(
 {% for path in backup_paths %}
@@ -13,12 +49,14 @@ BACKUP_PATHS=(
 {% endfor %}
 )
 
+CURRENT_STEP="restic backup"
 /usr/bin/restic backup \
   --host "{{ server_hostname }}" \
   --one-file-system \
   --exclude-file=/etc/restic/excludes \
   "${BACKUP_PATHS[@]}"
 
+CURRENT_STEP="restic forget"
 /usr/bin/restic forget \
   --prune \
   --host "{{ server_hostname }}" \
@@ -26,4 +64,14 @@ BACKUP_PATHS=(
   --keep-weekly "{{ backup_retention.keep_weekly }}" \
   --keep-monthly "{{ backup_retention.keep_monthly }}"
 
+CURRENT_STEP="restic check"
 /usr/bin/restic check --read-data-subset=5%
+
+if [[ -f "${FAIL_MARKER}" ]]; then
+  send_notify \
+    "low" \
+    "white_check_mark,floppy_disk" \
+    "Restic backup recovered ({{ server_hostname }})" \
+    "Nocny backup, retencja i weryfikacja Restic zakończyły się pomyślnie po wcześniejszym błędzie."
+  rm -f "${FAIL_MARKER}"
+fi

@@ -110,6 +110,9 @@ agent_host_chat_archiver_summary_substrings:
 agent_host_reflect_collect_enabled: true
 agent_host_reflect_collect_schedule: "Sun *-*-* 23:55:00"
 agent_host_reflect_collect_script: "/home/{{ admin_user }}/konzi-core/scripts/reflect_collect.py"
+agent_host_reflect_remind_enabled: true
+agent_host_reflect_remind_schedule: "*-*-* 20:00:00"
+agent_host_reflect_worklog_dir: "/home/{{ admin_user }}/konzi-core/05-worklog"
 
 # Battery UPS & power management (Lenovo G580)
 power_enabled: true
@@ -119,6 +122,7 @@ power_conservation_mode_enabled: true
 power_conservation_mode_path: /sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/conservation_mode
 power_ups_shutdown_threshold_percent: 20
 power_ups_check_interval_seconds: 60
+power_ups_hysteresis_minutes: 5
 # G580 ACPI reports ENERGY_* in 10 uWh units (4884000 = 48.84 Wh) instead of standard 1 uWh.
 power_energy_scale_divisor: 100000
 
@@ -136,3 +140,21 @@ caddy_ufw_rules:
   - port: 443
     proto: udp
     comment: Caddy HTTP/3 QUIC over Tailscale only
+
+# Push notifications — ntfy (Stage W2.2, ADR-012)
+ntfy_enabled: true
+ntfy_stack_dir: /srv/stacks/ntfy
+ntfy_local_stack_dir: "{{ playbook_dir }}/../../stacks/ntfy"
+ntfy_caddy_snippet_src: "{{ caddy_local_stack_dir }}/conf.d/10-ntfy.caddy"
+ntfy_caddy_snippet_dest: "{{ caddy_stack_dir }}/conf.d/10-ntfy.caddy"
+ntfy_base_url: "https://ntfy.home.konzi.dev"
+ntfy_cache_duration: "72h"
+ntfy_admin_user: "{{ admin_user }}"
+ntfy_service_user: "{{ server_hostname }}"
+ntfy_topics:
+  alerts: alerts
+  jobs: jobs
+  reminders: reminders
+ntfy_notify_script_path: /usr/local/bin/homelab-notify
+ntfy_notify_env_dir: /etc/homelab-notify
+ntfy_notify_env_path: /etc/homelab-notify/env

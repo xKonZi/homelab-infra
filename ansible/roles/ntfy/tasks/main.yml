@@ -1,0 +1,122 @@
+---
+- name: Deploy ntfy push notification stack and homelab-notify CLI
+  when: ntfy_enabled | bool
+  block:
+    - name: Validate ntfy secrets are configured
+      ansible.builtin.assert:
+        that:
+          - ntfy_admin_password_hash is defined
+          - ntfy_admin_password_hash | string | length > 0
+          - ntfy_admin_password_hash != "CHANGE_ME_NTFY_ADMIN_BCRYPT_HASH"
+          - ntfy_admin_password_hash is regex('^\$2[aby]\$')
+          - ntfy_g580_password_hash is defined
+          - ntfy_g580_password_hash | string | length > 0
+          - ntfy_g580_password_hash != "CHANGE_ME_NTFY_G580_LOCKED_BCRYPT_HASH"
+          - ntfy_g580_password_hash is regex('^\$2[aby]\$')
+          - ntfy_g580_token is defined
+          - ntfy_g580_token | string | length > 0
+          - ntfy_g580_token != "CHANGE_ME_NTFY_G580_TOKEN"
+          - ntfy_g580_token is regex('^tk_[a-z0-9]{29}$')
+        quiet: true
+        fail_msg: >-
+          ntfy secrets are missing, malformed, or still use placeholder values.
+          Add ntfy_admin_password_hash ($2a$/$2b$/$2y$ bcrypt), ntfy_g580_password_hash,
+          and ntfy_g580_token (tk_... 32 chars) to
+          '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          (or pass --skip-tags ntfy).
+      no_log: true
+
+    - name: Check if ntfy compose.yml is already deployed on host
+      ansible.builtin.stat:
+        path: "{{ ntfy_stack_dir }}/compose.yml"
+      register: ntfy_compose_file_stat
+      check_mode: false
+
+    - name: Check if Caddy compose.yml is deployed on host
+      ansible.builtin.stat:
+        path: "{{ caddy_stack_dir }}/compose.yml"
+      register: ntfy_caddy_compose_file_stat
+      check_mode: false
+
+    - name: Ensure base stack directories exist for ntfy
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0755"
+      loop:
+        - /srv/stacks
+        - "{{ ntfy_stack_dir }}"
+        - "{{ ntfy_stack_dir }}/cache"
+
+    - name: Ensure restricted config and auth database directories exist for ntfy
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0700"
+      loop:
+        - "{{ ntfy_stack_dir }}/config"
+        - "{{ ntfy_stack_dir }}/lib"
+
+    - name: Deploy ntfy Docker Compose manifest
+      ansible.builtin.copy:
+        src: "{{ ntfy_local_stack_dir }}/compose.yml"
+        dest: "{{ ntfy_stack_dir }}/compose.yml"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+
+    - name: Render ntfy server configuration with declarative users and token ACLs
+      ansible.builtin.template:
+        src: server.yml.j2
+        dest: "{{ ntfy_stack_dir }}/config/server.yml"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0600"
+      no_log: true
+      notify: Restart ntfy container
+
+    - name: Start ntfy push notification stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ ntfy_stack_dir }}"
+        pull: missing
+        state: present
+      when: not ansible_check_mode or ntfy_compose_file_stat.stat.exists
+
+    - name: Deploy Caddy reverse proxy snippet for ntfy
+      ansible.builtin.copy:
+        src: "{{ ntfy_caddy_snippet_src }}"
+        dest: "{{ ntfy_caddy_snippet_dest }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      when: caddy_enabled | bool
+      notify: Reload Caddy for ntfy
+
+    - name: Ensure homelab-notify environment directory exists
+      ansible.builtin.file:
+        path: "{{ ntfy_notify_env_dir }}"
+        state: directory
+        owner: root
+        group: "{{ admin_user }}"
+        mode: "0750"
+
+    - name: Render homelab-notify environment file with service token
+      ansible.builtin.template:
+        src: homelab-notify-env.j2
+        dest: "{{ ntfy_notify_env_path }}"
+        owner: root
+        group: "{{ admin_user }}"
+        mode: "0640"
+      no_log: true
+
+    - name: Deploy homelab-notify CLI helper script
+      ansible.builtin.template:
+        src: homelab-notify.py.j2
+        dest: "{{ ntfy_notify_script_path }}"
+        owner: root
+        group: root
+        mode: "0755"

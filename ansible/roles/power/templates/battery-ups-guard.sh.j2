@@ -18,6 +18,16 @@ done
 AC_PATH="/sys/class/power_supply/{{ power_ac_adapter_name }}"
 BATTERY_PATH="/sys/class/power_supply/{{ power_battery_name }}"
 THRESHOLD={{ power_ups_shutdown_threshold_percent }}
+HYSTERESIS_TICKS={{ power_ups_hysteresis_minutes }}
+NOTIFY_BIN="{{ ntfy_notify_script_path }}"
+NOTIFY_TOPIC="{{ ntfy_topics.alerts }}"
+STATE_DIR="/run/battery-ups-guard"
+STATE_FILE="${STATE_DIR}/state"
+SHUTDOWN_FLAG="/var/lib/battery-ups-guard/ups-shutdown"
+
+ALERTED=0
+OFFLINE_STREAK=0
+ONLINE_STREAK=0
 
 log_msg() {
   local priority="$1"
@@ -35,6 +45,61 @@ read_sysfs() {
     return 1
   fi
   tr -d '\r\n' < "${file_path}"
+}
+
+load_state() {
+  if [[ ! -r "${STATE_FILE}" ]]; then
+    return 0
+  fi
+  local key val
+  while IFS='=' read -r key val; do
+    case "${key}" in
+      ALERTED)
+        [[ "${val}" =~ ^[01]$ ]] && ALERTED="${val}"
+        ;;
+      OFFLINE_STREAK)
+        [[ "${val}" =~ ^[0-9]+$ ]] && OFFLINE_STREAK="${val}"
+        ;;
+      ONLINE_STREAK)
+        [[ "${val}" =~ ^[0-9]+$ ]] && ONLINE_STREAK="${val}"
+        ;;
+    esac
+  done < "${STATE_FILE}"
+}
+
+write_state() {
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    return 0
+  fi
+  mkdir -p "${STATE_DIR}"
+  chmod 0700 "${STATE_DIR}"
+  local tmp_file="${STATE_FILE}.tmp"
+  printf 'ALERTED=%s\nOFFLINE_STREAK=%s\nONLINE_STREAK=%s\n' \
+    "${ALERTED}" "${OFFLINE_STREAK}" "${ONLINE_STREAK}" > "${tmp_file}"
+  mv -f "${tmp_file}" "${STATE_FILE}"
+}
+
+send_notify() {
+  local priority="$1"
+  local tags="$2"
+  local title="$3"
+  local message="$4"
+
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "[DRY-RUN] Would notify (topic=${NOTIFY_TOPIC}, priority=${priority}, tags=${tags}, title=${title}): ${message}"
+    return 0
+  fi
+
+  if [[ ! -x "${NOTIFY_BIN}" ]]; then
+    return 1
+  fi
+
+  "${NOTIFY_BIN}" \
+    -t "${NOTIFY_TOPIC}" \
+    -p "${priority}" \
+    -g "${tags}" \
+    -T "${title}" \
+    "${message}"
 }
 
 if [[ ! -r "${AC_PATH}/online" ]] || [[ ! -r "${BATTERY_PATH}/present" ]] || [[ ! -r "${BATTERY_PATH}/status" ]] || [[ ! -r "${BATTERY_PATH}/capacity" ]]; then
@@ -57,18 +122,74 @@ if [[ ! "${bat_capacity}" =~ ^[0-9]+$ ]]; then
   exit 0
 fi
 
+load_state
+
 if [[ "${ac_online}" == "0" ]] && [[ "${bat_status}" == "Discharging" ]]; then
+  OFFLINE_STREAK=$((OFFLINE_STREAK + 1))
+  ONLINE_STREAK=0
+
   if (( bat_capacity <= THRESHOLD )); then
     if [[ "${DRY_RUN}" == "true" ]]; then
       echo "[DRY-RUN] CRITICAL: AC offline, battery Discharging at ${bat_capacity}% (<= ${THRESHOLD}%). Would run systemctl poweroff."
+      send_notify \
+        "urgent" \
+        "zap,rotating_light" \
+        "UPS: Krytyczny poziom baterii ({{ server_hostname }})" \
+        "Brak zasilania AC, bateria na poziomie ${bat_capacity}% (próg ${THRESHOLD}%). Rozpoczynam bezpieczne wyłączanie serwera."
       exit 0
     fi
+
+    mkdir -p "$(dirname "${SHUTDOWN_FLAG}")"
+    printf '%s capacity=%s\n' "$(date --iso-8601=seconds)" "${bat_capacity}" > "${SHUTDOWN_FLAG}"
+    send_notify \
+      "urgent" \
+      "zap,rotating_light" \
+      "UPS: Krytyczny poziom baterii ({{ server_hostname }})" \
+      "Brak zasilania AC, bateria na poziomie ${bat_capacity}% (próg ${THRESHOLD}%). Rozpoczynam bezpieczne wyłączanie serwera." || true
     echo "[daemon.crit] AC offline and battery at ${bat_capacity}% (<= ${THRESHOLD}%). Initiating safe shutdown." >&2
     wall "CRITICAL: AC power lost and UPS battery at ${bat_capacity}% (<= ${THRESHOLD}%). System shutting down now." || true
     exec /usr/bin/systemctl poweroff
   else
-    log_msg "daemon.warning" "AC offline, battery Discharging at ${bat_capacity}% (> ${THRESHOLD}% threshold)."
+    log_msg "daemon.warning" "AC offline, battery Discharging at ${bat_capacity}% (> ${THRESHOLD}% threshold, streak=${OFFLINE_STREAK}/${HYSTERESIS_TICKS})."
+    if (( ALERTED == 0 )) && (( OFFLINE_STREAK >= HYSTERESIS_TICKS )); then
+      if send_notify \
+        "high" \
+        "battery,warning" \
+        "UPS: Brak zasilania AC ({{ server_hostname }})" \
+        "Zasilanie AC odłączone od ${OFFLINE_STREAK} min. Bateria: ${bat_capacity}% (próg wyłączenia: ${THRESHOLD}%)."; then
+        ALERTED=1
+      fi
+    fi
+    write_state
   fi
-elif [[ "${DRY_RUN}" == "true" ]]; then
-  echo "[DRY-RUN] OK: ac_online=${ac_online}, status=${bat_status}, capacity=${bat_capacity}%, threshold=${THRESHOLD}%."
+else
+  ONLINE_STREAK=$((ONLINE_STREAK + 1))
+  OFFLINE_STREAK=0
+
+  if [[ -f "${SHUTDOWN_FLAG}" ]] && [[ "${ac_online}" == "1" ]]; then
+    if send_notify \
+      "default" \
+      "electric_plug,white_check_mark" \
+      "UPS: Serwer {{ server_hostname }} wrócił online" \
+      "Serwer uruchomił się ponownie po wcześniejszym wyłączeniu awaryjnym UPS. Zasilanie AC aktywne, bateria: ${bat_capacity}%."; then
+      if [[ "${DRY_RUN}" != "true" ]]; then
+        rm -f "${SHUTDOWN_FLAG}"
+      fi
+      ALERTED=0
+    fi
+  elif (( ALERTED == 1 )) && (( ONLINE_STREAK >= HYSTERESIS_TICKS )); then
+    if send_notify \
+      "low" \
+      "electric_plug,white_check_mark" \
+      "UPS: Zasilanie AC wróciło ({{ server_hostname }})" \
+      "Zasilanie sieciowe stabilne od ${ONLINE_STREAK} min. Bateria: ${bat_capacity}% (${bat_status})."; then
+      ALERTED=0
+    fi
+  fi
+
+  write_state
+
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "[DRY-RUN] OK: ac_online=${ac_online}, status=${bat_status}, capacity=${bat_capacity}%, threshold=${THRESHOLD}%, alerted=${ALERTED}, offline_streak=${OFFLINE_STREAK}, online_streak=${ONLINE_STREAK}."
+  fi
 fi

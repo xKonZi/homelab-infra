@@ -1,0 +1,10 @@
+# Managed by Ansible
+[Unit]
+Description=Daily 20:00 Reminder for Unreviewed Weekly KonZi Reflect
+
+[Timer]
+OnCalendar={{ agent_host_reflect_remind_schedule }}
+Persistent=false
+
+[Install]
+WantedBy=timers.target

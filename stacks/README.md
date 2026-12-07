@@ -14,3 +14,4 @@ Aby zachować model **Zero Trust** na Lenovo G580:
 ## Wdrożone stosy
 
 - **`caddy/` (Faza W2.1):** wieloetapowy obraz `caddy:2.11-alpine` z wtyczką `caddy-dns/cloudflare`, certyfikat wildcard `*.home.konzi.dev` (Let's Encrypt DNS-01), nasłuch wyłącznie na `${TAILSCALE_IP:?}` (`80/tcp`, `443/tcp`, `443/udp`), modularny katalog `conf.d/*.caddy` oraz wspólna sieć `proxy`.
+- **`ntfy/` (Faza W2.2):** przypięty obraz `binwiederhier/ntfy:v2.38.3` (non-root `1000:1000`, `cap_drop: ALL`, `read_only: true`, limit `128m`, healthcheck `/v1/health`) wyłącznie w sieci `proxy` za `ntfy.home.konzi.dev`; polityka `deny-all`, 3 tematy intencyjne (`alerts`, `jobs`, `reminders`), token `write-only` dla `/usr/local/bin/homelab-notify`, złota zasada odwołań (*recovery* `low` po ustąpieniu incydentu), histereza UPS `5/5 min` oraz codzienna przypominajka `Weekly Reflect` o `20:00`.

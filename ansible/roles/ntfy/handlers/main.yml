@@ -1,0 +1,33 @@
+---
+- name: Restart ntfy container
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - compose
+      - restart
+      - ntfy
+    chdir: "{{ ntfy_stack_dir }}"
+  changed_when: true
+  when:
+    - ntfy_enabled | bool
+    - not ansible_check_mode
+    - ntfy_compose_file_stat.stat.exists
+
+- name: Reload Caddy for ntfy
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - compose
+      - exec
+      - -T
+      - caddy
+      - caddy
+      - reload
+      - --config
+      - /etc/caddy/Caddyfile
+    chdir: "{{ caddy_stack_dir }}"
+  changed_when: true
+  when:
+    - caddy_enabled | bool
+    - not ansible_check_mode
+    - ntfy_caddy_compose_file_stat.stat.exists

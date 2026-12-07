@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# Managed by Ansible
+"""Send a daily 20:00 ntfy reminder if an unreviewed Weekly Reflect report exists."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+WORKLOG_DIR = Path("{{ agent_host_reflect_worklog_dir }}")
+NOTIFY_SCRIPT = Path("{{ ntfy_notify_script_path }}")
+NOTIFY_TOPIC = "{{ ntfy_topics.reminders }}"
+
+
+def find_unreviewed_reflect(worklog_dir: Path) -> dict[str, object] | None:
+    """Return the newest reflect-YYYY-Www.json payload that still has reviewed=false."""
+    if not worklog_dir.is_dir():
+        return None
+    for path in sorted(worklog_dir.glob("reflect-*.json"), reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict) and data.get("reviewed") is False:
+            return data
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Notify via ntfy if an unreviewed Weekly Reflect report is waiting."
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Check state and print notification without sending HTTP request",
+    )
+    args = parser.parse_args()
+
+    pending = find_unreviewed_reflect(WORKLOG_DIR)
+    if pending is None:
+        if args.dry_run:
+            print("[DRY-RUN] No unreviewed Weekly Reflect report found.")
+        return 0
+
+    week = str(pending.get("week") or "bieżący tydzień")
+    title = "Weekly Reflect czeka na przegląd"
+    message = (
+        f"Raport {week} nadal czeka na zamknięcie. "
+        "Uruchom /reflect review w konzi-core, aby przejrzeć wnioski i wyłączyć przypomnienie."
+    )
+
+    if args.dry_run:
+        print(f"[DRY-RUN] Would notify ({NOTIFY_TOPIC}): {title} — {message}")
+        return 0
+
+    if not NOTIFY_SCRIPT.is_file():
+        print(f"[WARN] Notification helper not found: {NOTIFY_SCRIPT}", file=sys.stderr)
+        return 0
+
+    proc = subprocess.run(
+        [
+            str(NOTIFY_SCRIPT),
+            "-t",
+            NOTIFY_TOPIC,
+            "-p",
+            "default",
+            "-g",
+            "memo,calendar",
+            "-T",
+            title,
+            message,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f"exit={proc.returncode}"
+        print(f"[WARN] Failed to send Weekly Reflect reminder: {detail}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

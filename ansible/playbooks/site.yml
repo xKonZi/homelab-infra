@@ -74,3 +74,6 @@
     - role: caddy
       tags:
         - caddy
+    - role: ntfy
+      tags:
+        - ntfy

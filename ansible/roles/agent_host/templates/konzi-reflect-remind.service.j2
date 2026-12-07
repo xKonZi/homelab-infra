@@ -1,0 +1,9 @@
+# Managed by Ansible
+[Unit]
+Description=Daily Reminder for Unreviewed Weekly KonZi Reflect
+ConditionPathExists={{ agent_host_reflect_worklog_dir }}
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/konzi-reflect-remind
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

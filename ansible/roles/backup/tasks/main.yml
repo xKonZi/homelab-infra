@@ -64,6 +64,14 @@
         group: root
         mode: "0700"
 
+    - name: Ensure /var/lib/homelab-backup state directory exists
+      ansible.builtin.file:
+        path: /var/lib/homelab-backup
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
     # rclone refreshes short-lived OAuth access tokens in-place on the host;
     # keep force=false on day-2 runs (use -e backup_rclone_force_update=true to rotate).
     - name: Deploy rclone configuration for root

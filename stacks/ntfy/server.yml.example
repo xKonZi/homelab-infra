@@ -1,0 +1,33 @@
+# Reference configuration schema for ntfy (Stage W2.2, ADR-012)
+# Ansible templates the live /srv/stacks/ntfy/config/server.yml (mode 0600)
+# using encrypted hashes and tokens from ~/ops/secops/homelab/g580.sops.yml.
+
+base-url: "https://ntfy.home.konzi.dev"
+listen-http: ":8080"
+behind-proxy: true
+
+# Persistent SQLite auth database (backed up by Restic)
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+enable-login: true
+enable-signup: false
+
+# Message cache (72h buffer for temporary Tailscale disconnects; excluded from Restic)
+cache-file: "/var/cache/ntfy/cache.db"
+cache-duration: "72h"
+
+# Declarative users (<username>:<bcrypt-hash>:<role>)
+# Note: Every user referenced in auth-tokens must also be declared here.
+auth-users:
+  - "konzi:$2a$10$CHANGE_ME_BCRYPT_HASH_FOR_KONZI:admin"
+  - "g580:$2a$10$CHANGE_ME_RANDOM_LOCKED_BCRYPT_HASH_FOR_G580:user"
+
+# Least-privilege topic ACLs (<username>:<topic>:<access>)
+auth-access:
+  - "g580:alerts:wo"
+  - "g580:jobs:wo"
+  - "g580:reminders:wo"
+
+# Static access tokens (<username>:<tk_ + 29 lowercase alphanumeric chars>[:<label>])
+auth-tokens:
+  - "g580:tk_changeme000000000000000000000:g580-homelab-notify"

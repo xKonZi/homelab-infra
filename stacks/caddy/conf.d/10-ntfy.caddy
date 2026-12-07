@@ -1,0 +1,5 @@
+# Reverse proxy for ntfy push notification server (Stage W2.2, ADR-012)
+@ntfy host ntfy.home.konzi.dev
+handle @ntfy {
+	reverse_proxy ntfy:8080
+}

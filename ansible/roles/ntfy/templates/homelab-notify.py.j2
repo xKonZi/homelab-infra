@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+# Managed by Ansible (homelab-infra, role: ntfy)
+"""Send authenticated push notifications to the self-hosted ntfy server."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_ENV_PATH = Path("{{ ntfy_notify_env_path }}")
+PRIORITY_MAP: dict[str, int] = {
+    "1": 1,
+    "min": 1,
+    "2": 2,
+    "low": 2,
+    "3": 3,
+    "default": 3,
+    "4": 4,
+    "high": 4,
+    "5": 5,
+    "urgent": 5,
+    "max": 5,
+}
+
+
+def load_env_file(path: Path) -> dict[str, str]:
+    """Parse KEY=VALUE lines from an environment file without shell expansion."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Notification env file not found: {path}")
+
+    values: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            continue
+        key, raw_val = line.split("=", 1)
+        key = key.strip()
+        val = raw_val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        values[key] = val
+    return values
+
+
+def parse_priority(raw_value: str) -> int:
+    """Validate and convert ntfy priority name or number to an integer 1..5."""
+    normalized = raw_value.strip().lower()
+    if normalized not in PRIORITY_MAP:
+        raise argparse.ArgumentTypeError(
+            f"Invalid priority {raw_value!r}; expected 1-5 or min/low/default/high/urgent"
+        )
+    return PRIORITY_MAP[normalized]
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Publish a push notification to ntfy over HTTPS."
+    )
+    parser.add_argument(
+        "-t",
+        "--topic",
+        help="Target ntfy topic (defaults to NTFY_DEFAULT_TOPIC from env file)",
+    )
+    parser.add_argument(
+        "-T",
+        "--title",
+        help="Optional notification title",
+    )
+    parser.add_argument(
+        "-p",
+        "--priority",
+        type=parse_priority,
+        default=3,
+        help="Priority: 1-5 or min/low/default/high/urgent (default: 3)",
+    )
+    parser.add_argument(
+        "-g",
+        "--tags",
+        help="Comma-separated ntfy tags or emoji shortcodes",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print JSON payload without sending an HTTP request (token redacted)",
+    )
+    parser.add_argument(
+        "message",
+        nargs="?",
+        help="Notification message body (reads from stdin if omitted)",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+
+    message = args.message
+    if message is None:
+        if not sys.stdin.isatty():
+            message = sys.stdin.read().strip()
+        else:
+            print("Error: message argument is required (or pipe via stdin).", file=sys.stderr)
+            return 2
+
+    if not message:
+        print("Error: notification message must not be empty.", file=sys.stderr)
+        return 2
+
+    env_path = Path(os.environ.get("HOMELAB_NOTIFY_ENV", str(DEFAULT_ENV_PATH)))
+    try:
+        cfg = load_env_file(env_path)
+    except (OSError, PermissionError) as exc:
+        print(f"Error reading config {env_path}: {exc}", file=sys.stderr)
+        return 1
+
+    base_url = cfg.get("NTFY_BASE_URL", "").strip()
+    token = cfg.get("NTFY_TOKEN", "").strip()
+    topic = (args.topic or cfg.get("NTFY_DEFAULT_TOPIC", "")).strip()
+
+    if not base_url or not token or not topic:
+        print(
+            f"Error: NTFY_BASE_URL, NTFY_TOKEN, and topic must be set in {env_path}.",
+            file=sys.stderr,
+        )
+        return 1
+
+    payload: dict[str, object] = {
+        "topic": topic,
+        "message": message,
+        "priority": args.priority,
+    }
+    if args.title:
+        payload["title"] = args.title
+    if args.tags:
+        tags = [tag.strip() for tag in args.tags.split(",") if tag.strip()]
+        if tags:
+            payload["tags"] = tags
+
+    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    endpoint = f"{base_url.rstrip('/')}/"
+
+    if args.dry_run:
+        print(f"[DRY-RUN] POST {endpoint}")
+        print(encoded.decode("utf-8"))
+        return 0
+
+    req = urllib.request.Request(
+        endpoint,
+        data=encoded,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "homelab-notify/1.0",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if 200 <= resp.status < 300:
+                return 0
+            print(f"Error: ntfy returned HTTP {resp.status}", file=sys.stderr)
+            return 1
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace").strip()
+        detail = f": {body}" if body else ""
+        print(f"Error: ntfy HTTP {exc.code}{detail}", file=sys.stderr)
+        return 1
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        print(f"Error: failed to reach {endpoint}: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

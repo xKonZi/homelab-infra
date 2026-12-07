@@ -116,6 +116,8 @@
           dest: agy-chat-archiver
         - src: agy-hub-reclaim.sh.j2
           dest: agy-hub-reclaim
+        - src: konzi-reflect-remind.py.j2
+          dest: konzi-reflect-remind
       when: agent_host_automations_enabled | bool
 
     - name: Deploy homelab-healthcheck user systemd unit and timer
@@ -161,6 +163,21 @@
         - agent_host_automations_enabled | bool
         - agent_host_reflect_collect_enabled | bool
 
+    - name: Deploy konzi-reflect-remind user systemd unit and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/home/{{ admin_user }}/.config/systemd/user/{{ item }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop:
+        - konzi-reflect-remind.service
+        - konzi-reflect-remind.timer
+      notify: Reload user systemd daemon
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_reflect_remind_enabled | bool
+
     - name: Enable and start homelab-healthcheck user timer
       ansible.builtin.systemd_service:
         name: homelab-healthcheck.timer
@@ -203,3 +220,18 @@
       when:
         - agent_host_automations_enabled | bool
         - agent_host_reflect_collect_enabled | bool
+
+    - name: Enable and start konzi-reflect-remind user timer
+      ansible.builtin.systemd_service:
+        name: konzi-reflect-remind.timer
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: started
+      become: false
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}/bus"
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_reflect_remind_enabled | bool
