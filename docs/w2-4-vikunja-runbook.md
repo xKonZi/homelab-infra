@@ -62,10 +62,11 @@ Instrukcja wdrożenia, weryfikacji i wstępnej konfiguracji **Vikunji (`2.8.0`)*
    docker inspect -f '{{.Name}} -> {{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' vikunja vikunja-db
    ```
    Oczekiwane: `vikunja` i `vikunja-db` w stanie `healthy`; `vikunja-db` podpięte wyłącznie do `vikunja_vikunja_internal`.
-2. Sprawdź odpowiedź HTTPS po Tailscale przez Caddy:
+2. Sprawdź odpowiedź HTTPS po Tailscale przez Caddy (metoda `GET` — endpoint `/api/v1/info` zwraca `405` dla `HEAD`):
    ```bash
-   curl -fsSIL https://tasks.home.konzi.dev/api/v1/info
+   curl -fsSL https://tasks.home.konzi.dev/api/v1/info | python3 -m json.tool
    ```
+   Oczekiwane: kod `200`, `version: "v2.8.0"`, `registration_enabled: false`, `caldav_enabled: false`, `email_reminders_enabled: false`.
 3. Utwórz ręcznie pierwsze konto użytkownika (`konzi`) przez CLI (rejestracja publiczna jest wyłączona) i zapisz dane logowania w Bitwardenie:
    ```bash
    docker exec -it vikunja /app/vikunja/vikunja user create --username konzi --email <TWÓJ_EMAIL>
