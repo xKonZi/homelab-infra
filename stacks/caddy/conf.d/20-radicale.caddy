@@ -1,0 +1,7 @@
+# Reverse proxy for Radicale CalDAV/CardDAV server (Stage W2.3, ADR-012)
+@radicale host cal.home.konzi.dev
+handle @radicale {
+	redir /.well-known/caldav / 301
+	redir /.well-known/carddav / 301
+	reverse_proxy radicale:5232
+}

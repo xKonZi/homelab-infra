@@ -77,3 +77,6 @@
     - role: ntfy
       tags:
         - ntfy
+    - role: radicale
+      tags:
+        - radicale

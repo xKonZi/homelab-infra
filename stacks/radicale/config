@@ -1,0 +1,29 @@
+# Configuration for Radicale CalDAV/CardDAV server (Stage W2.3, ADR-012)
+# Deployed directly by Ansible to /srv/stacks/radicale/config/config (read-only mount).
+# User credentials (htpasswd + bcrypt) are templated separately into /config/users (mode 0600).
+
+[server]
+hosts = 0.0.0.0:5232
+type = cheroot
+max_connections = 20
+max_content_length = 100000000
+timeout = 30
+
+[auth]
+type = htpasswd
+htpasswd_filename = /config/users
+htpasswd_encryption = bcrypt
+delay = 1
+
+[rights]
+type = owner_only
+
+[storage]
+type = multifilesystem
+filesystem_folder = /data/collections
+
+[web]
+type = internal
+
+[headers]
+Content-Security-Policy = default-src 'self'; object-src 'none'

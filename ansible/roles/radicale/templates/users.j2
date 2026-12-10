@@ -1,0 +1,4 @@
+# Managed by Ansible — do not edit manually
+{% for username, password_hash in radicale_users | dictsort %}
+{{ username }}:{{ password_hash }}
+{% endfor %}

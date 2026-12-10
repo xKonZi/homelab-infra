@@ -158,3 +158,10 @@ ntfy_topics:
 ntfy_notify_script_path: /usr/local/bin/homelab-notify
 ntfy_notify_env_dir: /etc/homelab-notify
 ntfy_notify_env_path: /etc/homelab-notify/env
+
+# CalDAV/CardDAV — Radicale (Stage W2.3, ADR-012)
+radicale_enabled: true
+radicale_stack_dir: /srv/stacks/radicale
+radicale_local_stack_dir: "{{ playbook_dir }}/../../stacks/radicale"
+radicale_caddy_snippet_src: "{{ caddy_local_stack_dir }}/conf.d/20-radicale.caddy"
+radicale_caddy_snippet_dest: "{{ caddy_stack_dir }}/conf.d/20-radicale.caddy"

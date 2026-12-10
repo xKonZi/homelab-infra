@@ -1,0 +1,33 @@
+---
+- name: Restart radicale container
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - compose
+      - restart
+      - radicale
+    chdir: "{{ radicale_stack_dir }}"
+  changed_when: true
+  when:
+    - radicale_enabled | bool
+    - not ansible_check_mode
+    - radicale_compose_file_stat.stat.exists
+
+- name: Reload Caddy for radicale
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - compose
+      - exec
+      - -T
+      - caddy
+      - caddy
+      - reload
+      - --config
+      - /etc/caddy/Caddyfile
+    chdir: "{{ caddy_stack_dir }}"
+  changed_when: true
+  when:
+    - caddy_enabled | bool
+    - not ansible_check_mode
+    - radicale_caddy_compose_file_stat.stat.exists

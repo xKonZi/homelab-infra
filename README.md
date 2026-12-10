@@ -30,6 +30,7 @@ Projekt stanowi fundament infrastruktury **Etapów W0–W1** pod lekkie usługi 
 | **Sekrety (W2.0)** | `SOPS + age` (`community.sops`), zaszyfrowany plik `~/ops/secops/homelab/g580.sops.yml` w prywatnym repo `ops`, klucz prywatny wyłącznie na Arch PC (zero sekretów i ciphertextu w publicznym repo) |
 | **Reverse proxy (W2.1)** | `Caddy` (`caddy:2.11-alpine` + `caddy-dns/cloudflare`), certyfikat wildcard `*.home.konzi.dev` (Let's Encrypt DNS-01), nasłuch wyłącznie na `tailscale0` (`80/443`), drop-in `wait-tailscale.conf` w Dockerze, sieć `proxy`, modularny `conf.d/` |
 | **Powiadomienia (W2.2)** | `ntfy` (`binwiederhier/ntfy:v2.38.3`, non-root, `read_only`, `deny-all`, za `ntfy.home.konzi.dev`), 3 tematy (`alerts`, `jobs`, `reminders`), wspólny nadajnik `homelab-notify`, alerty z odwołaniami (*recovery*) dla `Restic`, `UPS Guard` (histereza `5/5 min`), `homelab-healthcheck` oraz przypominajka `Weekly Reflect` (`20:00`) |
+| **Kalendarz i kontakty (W2.3)** | `Radicale` (`tomsquest/docker-radicale:3.9.3.1`, non-root `1000:1000`, `read_only`, `cap_drop: ALL`, `mem_limit: 128m`, za `cal.home.konzi.dev` + przekierowania `/.well-known`), autoryzacja `htpasswd + bcrypt` (`radicale_users` w `SOPS`), `owner_only`, płaskie pliki pod `/srv` objęte backupem Restic |
 
 ---
 
@@ -67,7 +68,8 @@ homelab-infra/
 │       ├── agent_host/
 │       ├── backup/
 │       ├── caddy/
-│       └── ntfy/
+│       ├── ntfy/
+│       └── radicale/
 └── stacks/
     ├── README.md                        # Zasady Zero Trust i indeks stosów Docker Compose (Etap W2)
     ├── caddy/                           # Faza W2.1: Caddy + Cloudflare DNS-01 (wildcard *.home.konzi.dev)
@@ -77,10 +79,14 @@ homelab-infra/
     │   ├── .env.example
     │   └── conf.d/
     │       ├── 00-status.caddy
-    │       └── 10-ntfy.caddy
-    └── ntfy/                            # Faza W2.2: prywatny serwer powiadomień push (ntfy.home.konzi.dev)
+    │       ├── 10-ntfy.caddy
+    │       └── 20-radicale.caddy
+    ├── ntfy/                            # Faza W2.2: prywatny serwer powiadomień push (ntfy.home.konzi.dev)
+    │   ├── compose.yml
+    │   └── server.yml.example
+    └── radicale/                        # Faza W2.3: serwer CalDAV/CardDAV (cal.home.konzi.dev)
         ├── compose.yml
-        └── server.yml.example
+        └── config
 ```
 
 ---
@@ -109,5 +115,5 @@ homelab-infra/
 
 ## Autorstwo
 
-- **KonZi (`Konrad`)**: architektura systemu (W0–W2, ADR-012), decyzje projektowe (LVM bez LUKS, Zero Trust na `tailscale0`, dwufazowy bootstrap, strategia backupów, headless host agentowy 24/7, 3 Tiery sieciowe, kontrakt powiadomień W2.2), ręczna implementacja zmian w Ansible (W1) i konfiguracji Cloudflare DNS/API + SOPS oraz plików stosów `stacks/caddy/` (W2.1) i `stacks/ntfy/` (W2.2), przeglądy kodu, wdrożenie na sprzęcie i pełne testy odbiorcze.
-- **Antigravity**: wygenerowanie struktury bazowych ról W0, współprojektowanie architektury W1–W2, zadań/handlerów ról `agent_host`, `caddy` i `ntfy`, drop-inu `wait-tailscale`, reguł UFW, integracji alertów W1 (`Restic`, `UPS Guard`, `healthcheck`, przypominajka `Weekly Reflect`) oraz dokumentacji roboczej pod nadzorem i według specyfikacji KonZiego.
+- **KonZi (`Konrad`)**: architektura systemu (W0–W2, ADR-012), decyzje projektowe (LVM bez LUKS, Zero Trust na `tailscale0`, dwufazowy bootstrap, strategia backupów, headless host agentowy 24/7, 3 Tiery sieciowe, kontrakt powiadomień W2.2, Model 1 Sub15 i specyfikacja W2.3), ręczna implementacja zmian w Ansible (W1) i konfiguracji Cloudflare DNS/API + SOPS oraz plików stosów `stacks/caddy/` (W2.1) i `stacks/ntfy/` (W2.2), przeglądy kodu, wdrożenie na sprzęcie i pełne testy odbiorcze.
+- **Antigravity**: wygenerowanie struktury bazowych ról W0, współprojektowanie architektury W1–W2, zadań/handlerów ról `agent_host`, `caddy`, `ntfy` i `radicale`, drop-inu `wait-tailscale`, reguł UFW, integracji alertów W1 (`Restic`, `UPS Guard`, `healthcheck`, przypominajka `Weekly Reflect`), plików stosu `stacks/radicale/` + snippetu `20-radicale.caddy` (W2.3) oraz dokumentacji roboczej pod nadzorem i według specyfikacji KonZiego.
