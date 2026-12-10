@@ -52,12 +52,30 @@
         group: "{{ admin_user }}"
         mode: "0700"
 
+    - name: Ensure dedicated system group exists for Alpine PostgreSQL containers (GID 70)
+      ansible.builtin.group:
+        name: "{{ vikunja_pg_system_group }}"
+        gid: "{{ vikunja_pg_gid }}"
+        system: true
+        state: present
+
+    - name: Ensure dedicated system user exists for Alpine PostgreSQL containers (UID 70)
+      ansible.builtin.user:
+        name: "{{ vikunja_pg_system_user }}"
+        uid: "{{ vikunja_pg_uid }}"
+        group: "{{ vikunja_pg_system_group }}"
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+        comment: "Container runtime UID/GID 70 for Alpine PostgreSQL stacks"
+        state: present
+
     - name: Ensure PostgreSQL data directory exists with postgres UID/GID 70
       ansible.builtin.file:
         path: "{{ vikunja_stack_dir }}/pgdata"
         state: directory
-        owner: "70"
-        group: "70"
+        owner: "{{ vikunja_pg_system_user }}"
+        group: "{{ vikunja_pg_system_group }}"
         mode: "0700"
 
     - name: Deploy Vikunja Docker Compose manifest

@@ -181,3 +181,7 @@ vikunja_db_user: vikunja
 vikunja_db_container_name: vikunja-db
 vikunja_pg_dump_hook_path: "{{ backup_pre_hooks_dir }}/10-vikunja-pg-dump.sh"
 vikunja_pg_dump_file: "{{ backup_postgres_dump_dir }}/vikunja.sql"
+vikunja_pg_system_user: postgres-alpine
+vikunja_pg_system_group: postgres-alpine
+vikunja_pg_uid: 70
+vikunja_pg_gid: 70
