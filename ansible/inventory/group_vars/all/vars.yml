@@ -58,6 +58,7 @@ backup_exclude_patterns:
   - "*.tmp"
   - "*.log"
   - "/srv/**/cache/**"
+  - "/srv/stacks/*/pgdata"
   - "/home/{{ admin_user }}/.antigravity-hub-server"
   - "/home/{{ admin_user }}/.cache"
   - "/home/{{ admin_user }}/.npm"
@@ -69,6 +70,8 @@ backup_exclude_patterns:
   - "**/__pycache__"
   - "**/target/debug"
   - "**/target/release"
+backup_pre_hooks_dir: /etc/restic/pre-backup.d
+backup_postgres_dump_dir: /srv/backups/postgres
 backup_schedule: "*-*-* 03:30:00"
 backup_retention:
   keep_daily: 7
@@ -165,3 +168,16 @@ radicale_stack_dir: /srv/stacks/radicale
 radicale_local_stack_dir: "{{ playbook_dir }}/../../stacks/radicale"
 radicale_caddy_snippet_src: "{{ caddy_local_stack_dir }}/conf.d/20-radicale.caddy"
 radicale_caddy_snippet_dest: "{{ caddy_stack_dir }}/conf.d/20-radicale.caddy"
+
+# Task manager — Vikunja + PostgreSQL 17 (Stage W2.4, ADR-012)
+vikunja_enabled: true
+vikunja_stack_dir: /srv/stacks/vikunja
+vikunja_local_stack_dir: "{{ playbook_dir }}/../../stacks/vikunja"
+vikunja_caddy_snippet_src: "{{ caddy_local_stack_dir }}/conf.d/30-vikunja.caddy"
+vikunja_caddy_snippet_dest: "{{ caddy_stack_dir }}/conf.d/30-vikunja.caddy"
+vikunja_base_url: "https://tasks.home.konzi.dev"
+vikunja_db_name: vikunja
+vikunja_db_user: vikunja
+vikunja_db_container_name: vikunja-db
+vikunja_pg_dump_hook_path: "{{ backup_pre_hooks_dir }}/10-vikunja-pg-dump.sh"
+vikunja_pg_dump_file: "{{ backup_postgres_dump_dir }}/vikunja.sql"

@@ -10,6 +10,8 @@ set +a
 NOTIFY_BIN="{{ ntfy_notify_script_path }}"
 NOTIFY_TOPIC="{{ ntfy_topics.alerts }}"
 FAIL_MARKER="/var/lib/homelab-backup/last-failed"
+PRE_BACKUP_DIR="{{ backup_pre_hooks_dir }}"
+FAILED_HOOKS=()
 CURRENT_STEP="init"
 
 send_notify() {
@@ -49,6 +51,24 @@ BACKUP_PATHS=(
 {% endfor %}
 )
 
+CURRENT_STEP="pre-backup hooks"
+if [[ -d "${PRE_BACKUP_DIR}" ]]; then
+  while IFS= read -r hook; do
+    [[ -x "${hook}" ]] || continue
+    hook_name="$(basename "${hook}")"
+    trap - ERR
+    set +e
+    "${hook}"
+    hook_rc=$?
+    set -e
+    trap on_error ERR
+    if [[ "${hook_rc}" -ne 0 ]]; then
+      echo "ERROR: pre-backup hook '${hook_name}' exited with code ${hook_rc}" >&2
+      FAILED_HOOKS+=("${hook_name}(rc=${hook_rc})")
+    fi
+  done < <(find "${PRE_BACKUP_DIR}" -maxdepth 1 -type f | LC_ALL=C sort)
+fi
+
 CURRENT_STEP="restic backup"
 /usr/bin/restic backup \
   --host "{{ server_hostname }}" \
@@ -67,7 +87,17 @@ CURRENT_STEP="restic forget"
 CURRENT_STEP="restic check"
 /usr/bin/restic check --read-data-subset=5%
 
-if [[ -f "${FAIL_MARKER}" ]]; then
+if [[ "{% raw %}${#FAILED_HOOKS[@]}{% endraw %}" -gt 0 ]]; then
+  failed_list="$(IFS=', '; echo "${FAILED_HOOKS[*]}")"
+  mkdir -p "$(dirname "${FAIL_MARKER}")"
+  printf '%s step=pre-backup-hooks hooks=%s\n' "$(date --iso-8601=seconds)" "${failed_list}" > "${FAIL_MARKER}"
+  send_notify \
+    "high" \
+    "rotating_light,floppy_disk" \
+    "Restic pre-backup hook failed ({{ server_hostname }})" \
+    "Nie powiodły się haki pre-backup: ${failed_list}. Główny backup Restic wykonał się, ale zrzut bazy wymaga uwagi. Sprawdź: journalctl -u restic-backup.service"
+  exit 1
+elif [[ -f "${FAIL_MARKER}" ]]; then
   send_notify \
     "low" \
     "white_check_mark,floppy_disk" \

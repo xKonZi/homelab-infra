@@ -1,0 +1,5 @@
+# Reverse proxy for Vikunja task manager (Stage W2.4, ADR-012)
+@vikunja host tasks.home.konzi.dev
+handle @vikunja {
+	reverse_proxy vikunja:3456
+}

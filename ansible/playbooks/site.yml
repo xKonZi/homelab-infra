@@ -80,3 +80,6 @@
     - role: radicale
       tags:
         - radicale
+    - role: vikunja
+      tags:
+        - vikunja

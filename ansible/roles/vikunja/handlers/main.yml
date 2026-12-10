@@ -1,0 +1,19 @@
+---
+- name: Reload Caddy for vikunja
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - compose
+      - exec
+      - -T
+      - caddy
+      - caddy
+      - reload
+      - --config
+      - /etc/caddy/Caddyfile
+    chdir: "{{ caddy_stack_dir }}"
+  changed_when: true
+  when:
+    - caddy_enabled | bool
+    - not ansible_check_mode
+    - vikunja_caddy_compose_file_stat.stat.exists

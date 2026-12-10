@@ -1,0 +1,118 @@
+---
+- name: Deploy Vikunja task manager + PostgreSQL stack
+  when: vikunja_enabled | bool
+  block:
+    - name: Validate Vikunja secrets are configured
+      ansible.builtin.assert:
+        that:
+          - vikunja_db_password is defined
+          - vikunja_db_password is string
+          - vikunja_db_password | length >= 32
+          - vikunja_db_password != "CHANGE_ME_VIKUNJA_DB_PASSWORD_HEX32"
+          - vikunja_service_secret is defined
+          - vikunja_service_secret is string
+          - vikunja_service_secret | length >= 32
+          - vikunja_service_secret != "CHANGE_ME_VIKUNJA_SERVICE_SECRET_HEX32"
+        quiet: true
+        fail_msg: >-
+          Vikunja secrets are missing, too short (< 32 chars), or still use placeholder values.
+          Define vikunja_db_password and vikunja_service_secret in
+          '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          (or pass --skip-tags vikunja).
+      no_log: true
+
+    - name: Check if Vikunja compose.yml is already deployed on host
+      ansible.builtin.stat:
+        path: "{{ vikunja_stack_dir }}/compose.yml"
+      register: vikunja_compose_file_stat
+      check_mode: false
+
+    - name: Check if Caddy compose.yml is deployed on host
+      ansible.builtin.stat:
+        path: "{{ caddy_stack_dir }}/compose.yml"
+      register: vikunja_caddy_compose_file_stat
+      check_mode: false
+
+    - name: Ensure base stack directories exist for Vikunja
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0755"
+      loop:
+        - /srv/stacks
+        - "{{ vikunja_stack_dir }}"
+
+    - name: Ensure restricted attachments directory exists for Vikunja
+      ansible.builtin.file:
+        path: "{{ vikunja_stack_dir }}/files"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0700"
+
+    - name: Ensure PostgreSQL data directory exists with postgres UID/GID 70
+      ansible.builtin.file:
+        path: "{{ vikunja_stack_dir }}/pgdata"
+        state: directory
+        owner: "70"
+        group: "70"
+        mode: "0700"
+
+    - name: Deploy Vikunja Docker Compose manifest
+      ansible.builtin.copy:
+        src: "{{ vikunja_local_stack_dir }}/compose.yml"
+        dest: "{{ vikunja_stack_dir }}/compose.yml"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+
+    - name: Render Vikunja environment file with database and service secrets
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ vikunja_stack_dir }}/.env"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Ensure pre-backup hooks and PostgreSQL dump directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - path: "{{ backup_pre_hooks_dir }}"
+          mode: "0750"
+        - path: "{{ backup_postgres_dump_dir }}"
+          mode: "0700"
+      when: backup_enabled | bool
+
+    - name: Deploy Vikunja PostgreSQL logical pre-backup dump hook
+      ansible.builtin.template:
+        src: pg-dump-vikunja.sh.j2
+        dest: "{{ vikunja_pg_dump_hook_path }}"
+        owner: root
+        group: root
+        mode: "0750"
+      when: backup_enabled | bool
+
+    - name: Start Vikunja and PostgreSQL stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ vikunja_stack_dir }}"
+        pull: missing
+        state: present
+      when: not ansible_check_mode or vikunja_compose_file_stat.stat.exists
+
+    - name: Deploy Caddy reverse proxy snippet for Vikunja
+      ansible.builtin.copy:
+        src: "{{ vikunja_caddy_snippet_src }}"
+        dest: "{{ vikunja_caddy_snippet_dest }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      when: caddy_enabled | bool
+      notify: Reload Caddy for vikunja

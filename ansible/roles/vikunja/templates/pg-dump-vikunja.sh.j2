@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Managed by Ansible
+set -Eeuo pipefail
+umask 077
+
+CONTAINER_NAME="{{ vikunja_db_container_name }}"
+DB_USER="{{ vikunja_db_user }}"
+DB_NAME="{{ vikunja_db_name }}"
+DUMP_FILE="{{ vikunja_pg_dump_file }}"
+TMP_FILE="${DUMP_FILE}.tmp"
+
+cleanup() {
+  rm -f "${TMP_FILE}"
+}
+trap cleanup EXIT
+
+is_running="$(/usr/bin/docker inspect -f '{{ '{{.State.Running}}' }}' "${CONTAINER_NAME}" 2>/dev/null || true)"
+if [[ "${is_running}" != "true" ]]; then
+  echo "ERROR: PostgreSQL container '${CONTAINER_NAME}' is not running." >&2
+  exit 1
+fi
+
+mkdir -p "$(dirname "${DUMP_FILE}")"
+/usr/bin/docker exec "${CONTAINER_NAME}" pg_dump \
+  -U "${DB_USER}" \
+  -d "${DB_NAME}" \
+  --format=plain \
+  --clean \
+  --if-exists \
+  --no-owner \
+  --no-privileges > "${TMP_FILE}"
+
+if [[ ! -s "${TMP_FILE}" ]]; then
+  echo "ERROR: PostgreSQL dump '${TMP_FILE}' is empty." >&2
+  exit 1
+fi
+
+chmod 0600 "${TMP_FILE}"
+mv -f "${TMP_FILE}" "${DUMP_FILE}"

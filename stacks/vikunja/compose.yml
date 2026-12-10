@@ -1,0 +1,81 @@
+services:
+  vikunja-db:
+    image: postgres:17.12-alpine
+    container_name: vikunja-db
+    restart: unless-stopped
+    user: "70:70"
+    init: true
+    mem_limit: 256m
+    shm_size: 128m
+    read_only: true
+    tmpfs:
+      - /run/postgresql:uid=70,gid=70,mode=0755
+      - /tmp:uid=70,gid=70,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=Europe/Warsaw
+      - POSTGRES_DB=vikunja
+      - POSTGRES_USER=vikunja
+      - POSTGRES_PASSWORD=${VIKUNJA_DB_PASSWORD:?VIKUNJA_DB_PASSWORD must be set}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vikunja -d vikunja"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - vikunja_internal
+
+  vikunja:
+    image: vikunja/vikunja:2.8.0
+    container_name: vikunja
+    restart: unless-stopped
+    user: "1000:1000"
+    init: true
+    mem_limit: 256m
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      vikunja-db:
+        condition: service_healthy
+    environment:
+      - TZ=Europe/Warsaw
+      - VIKUNJA_SERVICE_PUBLICURL=https://tasks.home.konzi.dev
+      - VIKUNJA_SERVICE_TIMEZONE=Europe/Warsaw
+      - VIKUNJA_SERVICE_SECRET=${VIKUNJA_SERVICE_SECRET:?VIKUNJA_SERVICE_SECRET must be set}
+      - VIKUNJA_SERVICE_ENABLEREGISTRATION=false
+      - VIKUNJA_SERVICE_ENABLECALDAV=false
+      - VIKUNJA_SERVICE_ENABLEEMAILREMINDERS=false
+      - VIKUNJA_MAILER_ENABLED=false
+      - VIKUNJA_DATABASE_TYPE=postgres
+      - VIKUNJA_DATABASE_HOST=vikunja-db
+      - VIKUNJA_DATABASE_DATABASE=vikunja
+      - VIKUNJA_DATABASE_USER=vikunja
+      - VIKUNJA_DATABASE_PASSWORD=${VIKUNJA_DB_PASSWORD:?VIKUNJA_DB_PASSWORD must be set}
+    volumes:
+      - ./files:/app/vikunja/files
+    healthcheck:
+      test: ["CMD", "/app/vikunja/vikunja", "healthcheck"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+    networks:
+      - proxy
+      - vikunja_internal
+
+networks:
+  proxy:
+    external: true
+  vikunja_internal:
+    internal: true
