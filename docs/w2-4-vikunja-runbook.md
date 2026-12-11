@@ -84,42 +84,79 @@ Instrukcja wdrożenia, weryfikacji i wstępnej konfiguracji **Vikunji (`2.8.0`)*
 ## 4. Konfiguracja bazowa w PWA (`https://tasks.home.konzi.dev`)
 
 1. Zainstaluj **Vikunja** jako PWA w przeglądarce na **Galaxy S22+** (i opcjonalnie **Tab S10 Lite** / **Arch PC**), aby przetestować wbudowane **Quick Add Magic**.
-2. Utwórz **4 płaskie projekty** (zanotuj ich numeryczne ID z URL lub API pod presety `HTTP Shortcuts`):
-   - `Inbox` (domyślny szybki zrzut)
-   - `Osobiste`
-   - `Praca i Studia`
-   - `Dom i Zakupy` (przygotowany pod współdzielenie z lokatorem w Pilocie 2)
-3. Utwórz **2 bazowe etykiety** (zanotuj ID etykiet):
-   - `w-toku` (pilnuje limitu maks. 3 zadań w toku)
-   - `szybkie` (zadania poniżej 15 min)
-4. Utwórz **3 Zapisane Filtry (*Saved Filters*)**:
-   - `Pilne (<48h)`: `done = false && due_date <= now+48h && due_date > 0001-01-01`
-   - `W toku (max 3)`: `done = false && labels in "w-toku"`
-   - `Szybkie (<15 min)`: `done = false && labels in "szybkie"`
+2. Utwórz **4 płaskie projekty** (w polskim interfejsie domyślny projekt `Inbox` o ID `1` wyświetla się na pasku bocznym jako `Własna lista` — nie twórz duplikatu):
+   - `Inbox` (`id: 1`, domyślny projekt w ustawieniach ogólnych)
+   - `Osobiste` (`id: 2`)
+   - `Praca i Studia` (`id: 3`)
+   - `Dom i Zakupy` (`id: 4`, przygotowany pod współdzielenie z lokatorem w Pilocie 2)
+3. Utwórz **2 bazowe etykiety** (pisownia małymi literami, używana bezpośrednio w filtrach):
+   - `w-toku` (`id: 1` — pilnuje limitu maks. 3 zadań w toku)
+   - `szybkie` (`id: 2` — zadania poniżej 15 min)
+4. Utwórz **3 Zapisane Filtry** (w polskim interfejsie: **Nowy Filtr Stały** pod projektami):
+   - `Pilne (<48h)`: `done = false && dueDate <= now+48h` — **odznacz** opcję uwzględniania zadań bez ustawionej wartości (`filter_include_nulls: false`), aby zadania bez terminu nie wpadały do pilnych
+   - `W toku (max 3)`: `done = false && labels in w-toku`
+   - `Szybkie (<15 min)`: `done = false && labels in szybkie`
 5. Dodaj pierwsze realne zadanie z inboxa: **`Zamknąć konto w mBanku`** (projekt `Osobiste`).
 
 ---
 
 ## 5. Presety Sub15 w `HTTP Shortcuts` (F-Droid na Galaxy S22+)
 
-Po zalogowaniu się w PWA wygeneruj w ustawieniach konta wąski token API (**API Tokens**, uprawnienia wyłącznie do tworzenia/odczytu zadań i projektów) i zapisz go jako zmienną/tajny klucz w aplikacji **HTTP Shortcuts**.
+Po zalogowaniu się w PWA wygeneruj w ustawieniach konta wąski token API (**Ustawienia → Tokeny API**):
+- `projects`: `read_all`, `read_one`
+- `tasks`: `create`, `read_all`, `read_one`
+- `labels`: `read_all`
+- `tasks_labels`: `create`, `read_all` *(osobna sekcja od `labels` — wymagana do przypinania etykiet przez API)*
+
+W aplikacji **HTTP Shortcuts** utwórz **3 zmienne globalne** (w treści JSON zmienne wstawiaj przyciskiem `{ }`, aby aplikacja poprawnie je powiązała):
+- `vikunja_token` — typ **Stała** (wartość tokenu API)
+- `task_title` — typ **Tekst** z włączoną opcją **Koduj jako JSON** (*JSON Encode*, chroni przed cudzysłowami w nazwie zadania)
+- `due_tomorrow` — typ **Stała** z pustą wartością początkową (wyliczana automatycznie przed wysłaniem presetu `+ Pilne <48h`)
 
 Każdy kafelek na ekranie głównym wykonuje żądanie `PUT` na:
 - URL: `https://tasks.home.konzi.dev/api/v1/projects/{PROJECT_ID}/tasks`
 - Nagłówki:
-  - `Authorization: Bearer <VIKUNJA_API_TOKEN>`
-  - `Content-Type: application/json`
+  - `Authorization: Bearer {vikunja_token}`
+- Treść żądania: **Własny tekst** (`application/json`)
+- Obsługa odpowiedzi: **Prawidłowa odpowiedź** → *Pokaż niestandardowy komunikat* w trybie *Powiadomienie* (Toast), **Błąd odpowiedzi** → *Pokaż szczegółowy komunikat o błędzie*.
 
-Proponowane **4 presety** (z jednym polem tekstowym pytania o tytuł `{title}` w `HTTP Shortcuts`):
+Zweryfikowane **4 presety**:
 
-| Kafelek | Docelowy projekt | Przykładowy payload JSON |
+| Kafelek | Docelowy projekt | Treść żądania JSON |
 | :--- | :--- | :--- |
-| **`+ Inbox`** | `Inbox` | `{"title": "{title}"}` |
-| **`+ Pilne <48h`** | `Inbox` (lub `Osobiste`) | `{"title": "{title}", "priority": 4, "dueDate": "<ISO8601_JUTRO_20:00Z>"}` |
-| **`+ Szybkie`** | `Inbox` | `{"title": "{title}", "labels": [<ID_SZYBKIE>]}` |
-| **`+ Zakupy`** | `Dom i Zakupy` | `{"title": "{title}"}` |
+| **`+ Inbox`** | `Inbox` (`projects/1/tasks`) | `{"title": "{task_title}"}` |
+| **`+ Pilne <48h`** | `Inbox` (`projects/1/tasks`) | `{"title": "{task_title}", "priority": 4, "due_date": "{due_tomorrow}"}` |
+| **`+ Szybkie`** | `Inbox` (`projects/1/tasks`) | `{"title": "{task_title}"}` |
+| **`+ Zakupy`** | `Dom i Zakupy` (`projects/4/tasks`) | `{"title": "{task_title}"}` |
 
-*(Wskazówka: w `HTTP Shortcuts` datę „jutro 20:00” dla `+ Pilne <48h` najłatwiej wyliczyć w krótkim skrypcie pre-request wbudowanego silnika JS aplikacji i podstawić jako zmienną `{due_tomorrow}` w formacie `YYYY-MM-DDTHH:mm:ssZ`.)*
+### Skrypty JS dla `+ Pilne <48h` i `+ Szybkie`
+
+- **`+ Pilne <48h` (`Skrypty → Uruchom przed wykonaniem`):** w API Vikunji `2.8.0` pole terminu to `due_date` (w formacie `YYYY-MM-DDTHH:mm:ssZ`):
+  ```javascript
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(20, 0, 0, 0);
+  setVariable('due_tomorrow', d.toISOString().replace(/\.\d{3}Z$/, 'Z'));
+  ```
+- **`+ Szybkie` (`Skrypty → Uruchom w przypadku powodzenia`):** pole `labels` w modelu `models.Task` jest tylko do odczytu przy tworzeniu zadania, więc etykietę `szybkie` (`label_id: 2`) przypina drugi krok po utworzeniu zadania:
+  ```javascript
+  const task = JSON.parse(response.body);
+  const token = getVariable('vikunja_token');
+  const res = sendHttpRequest(
+    'https://tasks.home.konzi.dev/api/v1/tasks/' + task.id + '/labels',
+    {
+      method: 'PUT',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ label_id: 2 })
+    }
+  );
+  if (res.status !== 'success') {
+    showToast('Dodano zadanie, ale błąd etykiety: ' + res.status);
+  }
+  ```
 
 ---
 
