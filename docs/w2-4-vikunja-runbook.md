@@ -81,64 +81,71 @@ Instrukcja wdrożenia, weryfikacji i wstępnej konfiguracji **Vikunji (`2.8.0`)*
 
 ---
 
-## 4. Konfiguracja bazowa w PWA (`https://tasks.home.konzi.dev`)
+## 4. Konfiguracja docelowa po wywiadzie Sub15 (`https://tasks.home.konzi.dev`)
 
-1. Zainstaluj **Vikunja** jako PWA w przeglądarce na **Galaxy S22+** (i opcjonalnie **Tab S10 Lite** / **Arch PC**), aby przetestować wbudowane **Quick Add Magic**.
-2. Utwórz **4 płaskie projekty** (w polskim interfejsie domyślny projekt `Inbox` o ID `1` wyświetla się na pasku bocznym jako `Własna lista` — nie twórz duplikatu):
+Pełny blueprint ergonomii i podziału ról między `Vikunję` a `Radicale` znajduje się w [docs/w2-sub15-ergonomics.md](./w2-sub15-ergonomics.md). Poniżej skrót aktualnej struktury w `Vikunji`:
+
+1. **Klient mobilny na `Galaxy S22+`:** natywna aplikacja **Vicu** (offline-first, widgety, lokalne przypomnienia, bateria w One UI ustawiona na **Nieograniczone**), zastępująca PWA w Firefoksie na telefonie (przeglądarkowe WWW zostaje na **Arch PC** / **Tab S10 Lite**).
+2. **3 płaskie projekty** (w polskim interfejsie domyślny projekt `Inbox` o ID `1` wyświetla się na pasku bocznym jako `Własna lista` — nie twórz duplikatu):
    - `Inbox` (`id: 1`, domyślny projekt w ustawieniach ogólnych)
    - `Osobiste` (`id: 2`)
-   - `Praca i Studia` (`id: 3`)
-   - `Dom i Zakupy` (`id: 4`, przygotowany pod współdzielenie z lokatorem w Pilocie 2)
-3. Utwórz **2 bazowe etykiety** (pisownia małymi literami, używana bezpośrednio w filtrach):
-   - `w-toku` (`id: 1` — pilnuje limitu maks. 3 zadań w toku)
-   - `szybkie` (`id: 2` — zadania poniżej 15 min)
-4. Utwórz **3 Zapisane Filtry** (w polskim interfejsie: **Nowy Filtr Stały** pod projektami):
-   - `Pilne (<48h)`: `done = false && dueDate <= now+48h` — **odznacz** opcję uwzględniania zadań bez ustawionej wartości (`filter_include_nulls: false`), aby zadania bez terminu nie wpadały do pilnych
-   - `W toku (max 3)`: `done = false && labels in w-toku`
-   - `Szybkie (<15 min)`: `done = false && labels in szybkie`
-5. Dodaj pierwsze realne zadanie z inboxa: **`Zamknąć konto w mBanku`** (projekt `Osobiste`).
+   - `Studia` (`id: 3`, zmiana nazwy z dawnego `Praca i Studia`)
+   - *(dawny projekt `Dom i Zakupy` o `id: 4` został wycofany — zakupy i przepisy trafią do przyszłej dedykowanej usługi kuchennej)*
+3. **3 etykiety** (pisownia małymi literami, bez etykiet energii i bez sztucznych statusów):
+   - `deadline` — nieprzekraczalne terminy (studia, czesne, rachunki), zawsze z prawdziwą datą końcową
+   - `obietnica` — bezterminowe zobowiązania wobec ludzi z notatką słów w opisie
+   - `czekam` — sprawy w zawieszeniu po cudzej stronie (w opisie data wysłania)
+4. **6 Zapisanych Filtrów** (w polskim interfejsie: **Nowy Filtr Stały** pod projektami):
+   - `Deadliny`: `done = false && labels in deadline` (`filter_include_nulls: false`)
+   - `Następne 7 dni`: `done = false && dueDate <= now+7d` (`filter_include_nulls: false`)
+   - `Następne 30 dni`: `done = false && dueDate <= now+30d` (`filter_include_nulls: false`)
+   - `Obietnice`: `done = false && labels in obietnica`
+   - `Czekam`: `done = false && labels in czekam`
+   - `Ogony`: `done = false && project = Osobiste && labels not in deadline && labels not in obietnica && labels not in czekam` (włączyć opcję uwzględniania zadań bez ustawionej wartości — `filter_include_nulls: true`, aby zadania bez etykiet nie znikały; zweryfikować w UI `2.8.0`)
+5. **Zadania cykliczne i przykładowe na start:** `Czesne na studiach` (`Studia`, `deadline`, co miesiąc), `Rachunki za mieszkanie` (`Osobiste`, `deadline`, co miesiąc) oraz pierwsze zadanie porządkowe, np. `Zamknąć nieużywane konto bankowe` w projekcie `Osobiste`.
 
 ---
 
-## 5. Presety Sub15 w `HTTP Shortcuts` (F-Droid na Galaxy S22+)
+## 5. Presety `HTTP Shortcuts` (opcjonalne / po teście widgetów Vicu)
 
-Po zalogowaniu się w PWA wygeneruj w ustawieniach konta wąski token API (**Ustawienia → Tokeny API**):
+Sekcja zachowuje zweryfikowaną składnię integracji API `Vikunji 2.8.0` w **HTTP Shortcuts** (F-Droid na `Galaxy S22+`). Po przesiadce na **Vicu** kafelek `+ Zakupy` (`projects/4/tasks`) zostaje usunięty wraz z projektem `Dom i Zakupy`, a pozostałe skróty pozostają opcjonalne — po 2-minutowym teście widgetów **Vicu** decydujemy, które kafelki zostają lub czy zastąpi je jeden wspólny router `+ Zrzut`.
+
+Wąski token API (**Ustawienia → Tokeny API**) używany przez `HTTP Shortcuts`:
 - `projects`: `read_all`, `read_one`
 - `tasks`: `create`, `read_all`, `read_one`
 - `labels`: `read_all`
 - `tasks_labels`: `create`, `read_all` *(osobna sekcja od `labels` — wymagana do przypinania etykiet przez API)*
 
-W aplikacji **HTTP Shortcuts** utwórz **3 zmienne globalne** (w treści JSON zmienne wstawiaj przyciskiem `{ }`, aby aplikacja poprawnie je powiązała):
+W aplikacji **HTTP Shortcuts** konfiguruje się **zmienne globalne** (w treści JSON wstawiane przyciskiem `{ }`):
 - `vikunja_token` — typ **Stała** (wartość tokenu API)
 - `task_title` — typ **Tekst** z włączoną opcją **Koduj jako JSON** (*JSON Encode*, chroni przed cudzysłowami w nazwie zadania)
-- `due_tomorrow` — typ **Stała** z pustą wartością początkową (wyliczana automatycznie przed wysłaniem presetu `+ Pilne <48h`)
+- `due_tomorrow` — typ **Stała** z pustą wartością początkową (wyliczana automatycznie przed wysłaniem wariantu z terminem)
 
-Każdy kafelek na ekranie głównym wykonuje żądanie `PUT` na:
+Każdy kafelek wykonuje żądanie `PUT` na:
 - URL: `https://tasks.home.konzi.dev/api/v1/projects/{PROJECT_ID}/tasks`
 - Nagłówki:
   - `Authorization: Bearer {vikunja_token}`
 - Treść żądania: **Własny tekst** (`application/json`)
 - Obsługa odpowiedzi: **Prawidłowa odpowiedź** → *Pokaż niestandardowy komunikat* w trybie *Powiadomienie* (Toast), **Błąd odpowiedzi** → *Pokaż szczegółowy komunikat o błędzie*.
 
-Zweryfikowane **4 presety**:
+Zweryfikowane szablony żądań **API**:
 
 | Kafelek | Docelowy projekt | Treść żądania JSON |
 | :--- | :--- | :--- |
 | **`+ Inbox`** | `Inbox` (`projects/1/tasks`) | `{"title": "{task_title}"}` |
-| **`+ Pilne <48h`** | `Inbox` (`projects/1/tasks`) | `{"title": "{task_title}", "priority": 4, "due_date": "{due_tomorrow}"}` |
-| **`+ Szybkie`** | `Inbox` (`projects/1/tasks`) | `{"title": "{task_title}"}` |
-| **`+ Zakupy`** | `Dom i Zakupy` (`projects/4/tasks`) | `{"title": "{task_title}"}` |
+| **`+ Pilne <48h`** *(opcjonalny wzorzec z terminem)* | `Inbox` (`projects/1/tasks`) | `{"title": "{task_title}", "priority": 4, "due_date": "{due_tomorrow}"}` |
+| **`+ Z etykietą`** *(opcjonalny wzorzec dwuetapowy)* | `Inbox` (`projects/1/tasks`) | `{"title": "{task_title}"}` + skrypt przypinający `label_id` |
 
-### Skrypty JS dla `+ Pilne <48h` i `+ Szybkie`
+### Skrypty JS dla terminu i przypięcia etykiety
 
-- **`+ Pilne <48h` (`Skrypty → Uruchom przed wykonaniem`):** w API Vikunji `2.8.0` pole terminu to `due_date` (w formacie `YYYY-MM-DDTHH:mm:ssZ`):
+- **Wyliczanie `due_date` (`Skrypty → Uruchom przed wykonaniem`):** w API Vikunji `2.8.0` pole terminu to `due_date` (w formacie `YYYY-MM-DDTHH:mm:ssZ`):
   ```javascript
   const d = new Date();
   d.setDate(d.getDate() + 1);
   d.setHours(20, 0, 0, 0);
   setVariable('due_tomorrow', d.toISOString().replace(/\.\d{3}Z$/, 'Z'));
   ```
-- **`+ Szybkie` (`Skrypty → Uruchom w przypadku powodzenia`):** pole `labels` w modelu `models.Task` jest tylko do odczytu przy tworzeniu zadania, więc etykietę `szybkie` (`label_id: 2`) przypina drugi krok po utworzeniu zadania:
+- **Przypięcie etykiety po utworzeniu (`Skrypty → Uruchom w przypadku powodzenia`):** pole `labels` w modelu `models.Task` jest tylko do odczytu przy tworzeniu zadania, więc etykietę (np. `label_id: <ID_ETYKIETY>`) przypina drugi krok po utworzeniu zadania:
   ```javascript
   const task = JSON.parse(response.body);
   const token = getVariable('vikunja_token');
@@ -150,7 +157,7 @@ Zweryfikowane **4 presety**:
         'Authorization': 'Bearer ' + token,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ label_id: 2 })
+      body: JSON.stringify({ label_id: 1 })
     }
   );
   if (res.status !== 'success') {
@@ -160,9 +167,10 @@ Zweryfikowane **4 presety**:
 
 ---
 
-## 6. Otwarte po wdrożeniu (świadomie odłożone)
+## 6. Otwarte po wdrożeniu (dalsze kroki)
 
-1. **Osobne psychologiczne `/grill-me` dla etykiet kontekstowych / energetycznych:** w W2.4 świadomie pominięto cudze etykiety energii — wracamy do projektu własnych etykiet dopasowanych stricte pod Twój rytm pracy po kilku dniach testów PWA i presetów.
-2. **Rozwiązanie twardych terminów dalekich (np. „praca na studia za 2 tygodnie”):** po kilku dniach używania (razem z budową 0-tokenowego skryptu `Co teraz?` w Pythonie) rozstrzygniemy wybór między:
-   - warunkowym 1-razowym digestem z API Vikunji na temat `reminders` w `ntfy` (np. próg 7 dni i 48 h przed twardym terminem), a
-   - wpisywaniem wyłącznie twardych całodniowych kamieni milowych do kalendarza w `Radicale`.
+Wywiad projektowy `/grill-me` dla ergonomii Sub15 został domknięty w [docs/w2-sub15-ergonomics.md](./w2-sub15-ergonomics.md). Pozostałe otwarte tematy do weryfikacji w praktyce:
+
+1. **Test na żywo w aplikacji Vicu:** sprawdzenie na `Galaxy S22+`, czy natywny widget filtra `Deadliny` wyświetla licznik pozostałych dni i sortuje rosnąco po dacie końcowej, oraz decyzja o przycięciu dotychczasowych kafelków `HTTP Shortcuts`.
+2. **Cotygodniowy 0-tokenowy Radar Vikunji (po 1–2 tygodniach używania):** podpięcie wąskiego tokenu **tylko do odczytu** pod raport `/reflect` (stan `Inbox`, sprawy `czekam` >14 dni, „ogony” >30 dni, nadchodzące `Deadliny` 14 dni) bez utrzymywania osobnych skryptów ręcznych typu `Co teraz?`.
+3. **Jednoklikowy router `+ Zrzut` w `HTTP Shortcuts` (opcjonalnie):** wspólny kafelek-menu na ekranie telefonu kierujący szybkie wrzutki do `Vikunji` lub do `/brain-dump` w `konzi-core`.

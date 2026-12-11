@@ -47,7 +47,8 @@ homelab-infra/
 │   ├── w1-agent-host-runbook.md         # Wdrożenie hosta agentowego 24/7 (Etap W1)
 │   ├── w1-verification-checklist.md     # Testy odbiorcze Etapu W1
 │   ├── w1-audit-report.md               # Raport z 7-dniowego audytu workflowu W1 (GO dla W2)
-│   └── w2-4-vikunja-runbook.md          # Wdrożenie, weryfikacja i konfiguracja Sub15 dla Vikunji (W2.4)
+│   ├── w2-4-vikunja-runbook.md          # Wdrożenie, weryfikacja i konfiguracja Sub15 dla Vikunji (W2.4)
+│   └── w2-sub15-ergonomics.md           # Blueprint ergonomii Sub15 dla Radicale, CardDAV i Vikunji
 ├── ansible/
 │   ├── ansible.cfg
 │   ├── requirements.yml
