@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_INACTIVE_DAYS = {{ agent_host_chat_archiver_inactive_days }}
-ARCHIVE_PREFIXES = {{ agent_host_chat_archiver_prefixes | to_json }}
-ARCHIVE_SUMMARY_SUBSTRINGS = {{ agent_host_chat_archiver_summary_substrings | to_json }}
-PROTECTED_PREFIXES = {{ agent_host_chat_archiver_protected_prefixes | to_json }}
+ARCHIVE_PREFIXES = {{ agent_host_chat_archiver_prefixes | to_json(ensure_ascii=False) }}
+ARCHIVE_SUMMARY_SUBSTRINGS = {{ agent_host_chat_archiver_summary_substrings | to_json(ensure_ascii=False) }}
+PROTECTED_PREFIXES = {{ agent_host_chat_archiver_protected_prefixes | to_json(ensure_ascii=False) }}
 DAEMON_DIR = Path.home() / ".gemini" / "antigravity" / "daemon"
 
 
