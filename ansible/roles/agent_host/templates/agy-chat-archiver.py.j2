@@ -17,6 +17,7 @@ from typing import Any
 DEFAULT_INACTIVE_DAYS = {{ agent_host_chat_archiver_inactive_days }}
 ARCHIVE_PREFIXES = {{ agent_host_chat_archiver_prefixes | to_json }}
 ARCHIVE_SUMMARY_SUBSTRINGS = {{ agent_host_chat_archiver_summary_substrings | to_json }}
+PROTECTED_PREFIXES = {{ agent_host_chat_archiver_protected_prefixes | to_json }}
 DAEMON_DIR = Path.home() / ".gemini" / "antigravity" / "daemon"
 
 
@@ -108,6 +109,10 @@ def should_archive(conv: dict[str, Any], cutoff: dt.datetime) -> tuple[bool, str
 
     summary = (state.get("summary") or "").strip()
     title = (annotations.get("title") or summary).strip()
+
+    for prefix in PROTECTED_PREFIXES:
+        if title.startswith(prefix):
+            return False, "", ""
 
     reason = ""
     for prefix in ARCHIVE_PREFIXES:

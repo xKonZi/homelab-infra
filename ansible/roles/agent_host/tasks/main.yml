@@ -89,13 +89,31 @@
       check_mode: false
       when: agent_host_hub_bin_dir_stat.stat.exists
 
+    - name: Check if Antigravity Hub language_server process is already running
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/pgrep
+          - -u
+          - "{{ admin_user }}"
+          - -f
+          - "language_server.*--workspace_id agy-hub-ssh"
+      register: agent_host_hub_running_proc
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: agent_host_hub_service_enabled | bool
+
     - name: Enable Antigravity Hub user systemd service (and start if binary is present)
       ansible.builtin.systemd_service:
         name: antigravity-hub.service
         scope: user
         daemon_reload: true
         enabled: true
-        state: "{{ 'started' if (agent_host_hub_binaries.matched | default(0) | int > 0) else omit }}"
+        state: >-
+          {{ 'started'
+             if ((agent_host_hub_binaries.matched | default(0) | int > 0)
+                 and (agent_host_hub_running_proc.rc | default(1) | int != 0))
+             else omit }}
       become: false
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
