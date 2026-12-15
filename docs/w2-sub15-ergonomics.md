@@ -34,6 +34,9 @@ flowchart LR
 
 ## 2. Architektura `Vikunji` (odchudzona po wdrożeniu W2.4)
 
+> [!NOTE]
+> **Status na 2026-12-15:** Przebudowa struktury w `Vikunji` (3 projekty, 3 etykiety, 6 filtrów z działającym `Ogony`, 2 cykliczne opłaty + 1 ogon) oraz instalacja **Vicu** na `Galaxy S22+` zostały wykonane technicznie. `HTTP Shortcuts` zostało jednak całkowicie odcięte od zadań (rozdział ekosystemów: sterowanie homelabem osobno, zarządzanie czasem osobno), a docelowy model codziennego używania **Vikunja + Vicu** (uproszczenie etykiet/przypomnień oraz konfiguracja samej aplikacji **Vicu**) został świadomie odłożony na osobną sesję zaczynającą od realnych spraw użytkownika.
+
 ### Klient mobilny i cięcie tarcia na Androidzie
 
 - **Klient główny na `Galaxy S22+`:** natywna aplikacja **Vicu** (Kotlin / Jetpack Compose / Material 3, tryb *offline-first*, natywne widgety, lokalne przypomnienia). Jednorazowo w One UI należy ustawić oszczędzanie baterii dla **Vicu** na **Nieograniczone**, aby lokalne powiadomienia o terminach nie przychodziły z opóźnieniem.
@@ -41,7 +44,7 @@ flowchart LR
   - PWA `Vikunji` w Firefoksie (brak trybu offline i zbędne tarcie przy codziennym odhaczaniu),
   - kafelek `+ Zakupy` w `HTTP Shortcuts`,
   - pomysł osobnego kafelka `Co teraz?` w `Termux:Widget` (zastępuje go natywny widget **Vicu**).
-- **Los pozostałych kafelków `HTTP Shortcuts`:** do decyzji po 2-minutowym teście szybkiego dodawania i widgetu w **Vicu** (zostają wyłącznie wtedy, gdy realnie skracają czas zapisu poniżej możliwości widgetu).
+- **Los pozostałych kafelków `HTTP Shortcuts`:** decyzją z `2026-12-15` wszystkie kafelki `HTTP Shortcuts` zostały całkowicie odcięte od `Vikunji` i zadań — aplikacja zostaje wyłącznie pod przyszłe sterowanie homelabem.
 
 ### 3 płaskie projekty
 
@@ -87,28 +90,36 @@ Stare filtry (`Pilne (<48h)`, `W toku (max 3)`, `Szybkie (<15 min)`) zostają us
 | :--- | :--- | :--- | :--- |
 | **`Osobisty`** *(istnieje)* | Spotkania prywatne, wizyty lekarskie, serwis, obietnice na konkretną godzinę | **Zajęty** | 1 dzień + 1 h przed (lub 30 min przed przy odbiorze/wyjściu) |
 | **`Praca i Studia`** *(istnieje)* | Blok pracy liczony w realnych godzinach bez dojazdów (osobna reguła cykliczna dla krótszego dnia w tygodniu); cały plan zajęć na semestr rozpisany z salami / oznaczeniem `Online` w polu Lokalizacja + wyróżnione wpisy `EGZAMIN` / `ZALICZENIE` | **Zajęty** | Praca: **brak** *(przy urlopie/L4 kasowane jest wyłącznie pojedyncze wystąpienie)*; Egzaminy: 1 dzień + 1 h przed; zwykłe zajęcia: brak lub 15 min przed |
-| **`Święta PL`** *(nowa)* | Wyłącznie 14 polskich dni ustawowo wolnych od pracy (w tym wolna Wigilia `24.12`), zaimportowane z czystego pliku ICS (2026–2030) | **Wolny** | **Brak** — jednoznaczny sygnał dla przyszłego `free-time-service`, że tego dnia nie obowiązuje blok pracy |
-| **`Rocznice i Okazje`** *(nowa)* | Dzień Matki, Dzień Ojca, Dzień Kobiet, rocznice i ważne daty rodzinne | **Wolny** | **5–7 dni przed o 18:00**; edytowalna prosto z telefonu, nigdy nie znosi bloku pracy i nie zaśmieca `Osobistego` |
-| **`Kontakty (CardDAV)`** *(istnieje)* | Książka adresowa z datami urodzin wpisanymi w kartach kontaktów | — | Jedno źródło prawdy przy imporcie kontaktów; do weryfikacji, czy Kalendarz Samsunga wyświetla urodziny z konta `DAVx5` |
+| **`Święta`** *(wdrożona)* | Wyłącznie 14 polskich dni ustawowo wolnych od pracy (w tym wolna Wigilia `24.12`), zaimportowane z czystego pliku ICS na lata **2026–2050** (350 wpisów) | **Wolny** | **Brak** — jednoznaczny sygnał dla przyszłego `free-time-service`, że tego dnia nie obowiązuje blok pracy; w `DAVx5` tryb *tylko do odczytu* |
+| **`Rocznice i Okazje`** *(wdrożona)* | Wspólny kalendarz na kilka ręcznych okazji grupowych (Dzień Matki, Dzień Ojca, Dzień Kobiet, Babci/Dziadka) **oraz** automatycznie generowane urodziny i rocznice z kontaktów (`CardDAV → CalDAV`, przyszły 0-tokenowy timer `systemd` na `g580` zarządzający wyłącznie własnymi wpisami po prefiksie UID bez ruszania ręcznych okazji) | **Wolny** | Domyślne przypomnienia: **7 dni przed o 18:00 + 1 dzień przed o 18:00** (bez powiadomień o 09:00 ze względu na pracę i studia); nigdy nie znosi bloku pracy i nie zaśmieca `Osobistego` |
+| **`Kontakty (CardDAV)`** *(istnieje)* | Jedno źródło prawdy (**Radicale + DAVx5** + wbudowane **Kontakty Samsunga** dla pełnej zgodności z dialerem, **Watch 4** i **WhatsAppem**); pola `BDAY` i rocznice zasilą `Rocznice i Okazje` | — | Zweryfikowano na żywo `2026-12-15`: synchronizacja na `g580` działa, ale **Kalendarz Samsunga (One UI)** nie obsługuje warstwy urodzin dla kont `DAVx5` |
+
+### Konwencja bazy kontaktów („prywatny Facebook”)
+
+- **Hybrydowe nazewnictwo pod ekran połączeń:** w polach głównych `Imię / Nazwisko` trafia nazwa, którą chcesz widzieć na ekranie przychodzącego połączenia i na zegarku (np. `Mama` dla bliskiej rodziny albo `Imię Nazwisko`), a pełne imię, nazwisko i dodatkowe informacje lądują w polu `Pseudonim` / `Notatka` (wyszukiwarka nadal je indeksuje).
+- **Obowiązkowe pole `Organizacja / Stanowisko`:** koniec z gołymi imionami bez kontekstu — każdy kontakt dostaje wpis „skąd znam” (np. `Studia`, `Praca`, `Mechanik`, `Mieszkanie — hydraulik`).
+- **5 stałych grup:** `Rodzina`, `Znajomi`, `Studia`, `Praca`, `Usługi` (w `DAVx5` metoda grup ustawiona jako kategorie `CATEGORIES` pojedynczych kontaktów dla czystego syncu między urządzeniami).
+- **Zdjęcia profilowe:** dodawane bezpośrednio przez wbudowany edytor **Kontaktów Samsunga** (automatyczne przycięcie przechodzi czysto przez `DAVx5` do `Radicale`).
 
 ---
 
 ## 4. Gotowość pod integracje i dalszy rozwój
 
+- **0-tokenowy sync `CardDAV → CalDAV` na `g580`:** przyszły lekki timer `systemd` wdrażany deklaratywnie przez Ansible z Arch PC — odczytuje pola `BDAY` i rocznice z kolekcji `Kontakty` w `Radicale`, po czym wykonuje `upsert`/`delete` wyłącznie własnych wpisów oznaczonych prefiksem `UID` w kolekcji `Rocznice i Okazje` (bez dotykania ręcznych okazji grupowych), z domyślnymi przypomnieniami **7 dni przed o 18:00 + 1 dzień przed o 18:00**.
 - **Cotygodniowy 0-tokenowy Radar Vikunji w `/reflect`:** zamiast osobnego rytuału przeglądowego, raz w tygodniu skrypt zbierający raportu `/reflect` odpyta API `Vikunji` osobnym, wąskim tokenem **tylko do odczytu** i wypisze krótkie podsumowanie:
   1. liczba nieuporządkowanych pozycji w `Inbox`,
   2. lista spraw `czekam` nieruszonych od ponad 14 dni (sygnał do ponaglenia),
   3. lista „ogonów” w `Osobiste` wiszących ponad 30 dni (decyzja w 15-minutowym oknie przeglądowym: załatwiam albo usuwam),
   4. najbliższe `Deadliny` na 14 dni do przodu.
-- **Przyszłe usługi (`konzi-pulse`, `free-time-service`, Antigravity):** dzięki twardej granicy między `deadline`, `obietnica`, `czekam` i czystym rozdziałem `Święta PL` od `Rocznice i Okazje`, przyszłe mikroserwisy i automatyzacje otrzymują jednoznaczne dane wejściowe bez heurystyk i zgadywania.
-- **Mobilny router `+ Zrzut` (`HTTP Shortcuts`):** po przetestowaniu widgetów **Vicu** warto rozważyć jeden wspólny kafelek-menu w `HTTP Shortcuts` kierujący wpis bezpośrednio do `Vikunji` albo do `/brain-dump` w `konzi-core` (omijając ~30-sekundowe uruchamianie PWA Antigravity na telefonie).
+- **Przyszłe usługi (`konzi-pulse`, `free-time-service`, Antigravity):** dzięki twardej granicy między zadaniami i kalendarzem oraz czystemu rozdziałowi `Święta` od `Rocznice i Okazje`, przyszłe mikroserwisy i automatyzacje otrzymują jednoznaczne dane wejściowe bez heurystyk i zgadywania.
 
 ---
 
 ## 5. Checklista wdrożenia i testów na żywo
 
-- [ ] Zainstalować **Vicu** na `Galaxy S22+`, ustawić baterię aplikacji na **Nieograniczone** i usunąć PWA `Vikunji` z telefonu.
-- [ ] Wykonać 2-minutowy test widgetu **Vicu** na filtrze `Deadliny` (sprawdzić sortowanie rosnąco po dacie końcowej oraz czy widget wyświetla liczbę pozostałych dni; zdecydować o losie pozostałych kafelków `HTTP Shortcuts` i usunąć `+ Zakupy`).
-- [ ] Przebudować `Vikunję` zgodnie z Sekcją 2: 3 projekty (`Inbox`, `Studia`, `Osobiste` + usunięcie `Dom i Zakupy`), 3 etykiety (`deadline`, `obietnica`, `czekam`), 6 filtrów stałych (w tym weryfikacja `Ogony` z `filter_include_nulls: true`) oraz 2 cykliczne opłaty.
-- [ ] Wygenerować czysty plik ICS `Święta PL` (2026–2030), utworzyć kolekcje `Święta PL` oraz `Rocznice i Okazje` w `Radicale`, wpisać bloki pracy bez dojazdów oraz plan zajęć na semestr z salami/`Online`.
-- [ ] Wykonać 1-minutowy test wyświetlania urodzin z `Kontakty (CardDAV)` przez `DAVx5` w systemowym Kalendarzu Samsunga.
+- [x] Przebudować `Vikunję` (3 projekty `Inbox`/`Studia`/`Osobiste`, 3 etykiety `deadline`/`obietnica`/`czekam`, 6 filtrów stałych ze zweryfikowanym `Ogony` przy `filter_include_nulls: true`, 2 cykliczne opłaty + 1 ogon), zainstalować **Vicu** na `Galaxy S22+` i odciąć `HTTP Shortcuts` od zadań (zostają wyłącznie pod sterowanie homelabem).
+- [x] Wygenerować i zaimportować czysty plik ICS `Święta` (**2026–2050**, 350 wpisów), utworzyć kolekcje `Święta` oraz `Rocznice i Okazje` w `Radicale` i zsynchronizować je w Kalendarzu Samsunga przez `DAVx5`.
+- [x] Wykonać test wyświetlania urodzin i rocznic z `Kontakty (CardDAV)` przez `DAVx5` w systemowym Kalendarzu Samsunga *(zweryfikowano `2026-12-15`: sync na `g580` działa, ale Kalendarz Samsunga nie obsługuje warstwy urodzin dla kont `DAVx5` → decyzja o serwerowym syncu `CardDAV → CalDAV` do `Rocznice i Okazje`)*.
+- [ ] Uporządkować kontakty w `Radicale` wg zatwierdzonej konwencji (5 grup, obowiązkowa `Organizacja`, tryb grup jako kategorie w `DAVx5`) oraz wpisać bloki pracy bez dojazdów i plan zajęć na semestr z salami/`Online` w `Praca i Studia`.
+- [ ] *(z Arch PC / Ansible)* Wdrożyć na `g580` 0-tokenowy timer `systemd` synchronizujący urodziny i rocznice z `Kontakty (CardDAV)` do `Rocznice i Okazje` (wyłącznie wpisy z prefiksem UID; przypomnienia **7 dni przed o 18:00 + 1 dzień przed o 18:00**).
+- [ ] *(osobna sesja „psychologiczna”)* Ułożyć docelowy model codziennego używania **Vikunja + Vicu** od realnych spraw z głowy (uproszczenie etykiet i przypomnień, konfiguracja i widget **Vicu**, weryfikacja baterii `Nieograniczone`).

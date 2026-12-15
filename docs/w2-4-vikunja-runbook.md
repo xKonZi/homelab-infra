@@ -106,9 +106,9 @@ Pełny blueprint ergonomii i podziału ról między `Vikunję` a `Radicale` znaj
 
 ---
 
-## 5. Presety `HTTP Shortcuts` (opcjonalne / po teście widgetów Vicu)
+## 5. Presety `HTTP Shortcuts` (archiwum — odcięte od zadań 2026-12-15)
 
-Sekcja zachowuje zweryfikowaną składnię integracji API `Vikunji 2.8.0` w **HTTP Shortcuts** (F-Droid na `Galaxy S22+`). Po przesiadce na **Vicu** kafelek `+ Zakupy` (`projects/4/tasks`) zostaje usunięty wraz z projektem `Dom i Zakupy`, a pozostałe skróty pozostają opcjonalne — po 2-minutowym teście widgetów **Vicu** decydujemy, które kafelki zostają lub czy zastąpi je jeden wspólny router `+ Zrzut`.
+Decyzją z `2026-12-15` aplikacja **HTTP Shortcuts** została całkowicie odcięta od `Vikunji` i zadań (czysty rozdział ekosystemów: `HTTP Shortcuts` zostaje wyłącznie pod przyszłe sterowanie homelabem, a zadania obsługuje natywne **Vicu**). Poniższa sekcja pozostaje wyłącznie jako archiwalna dokumentacja zweryfikowanej składni API `Vikunji 2.8.0`.
 
 Wąski token API (**Ustawienia → Tokeny API**) używany przez `HTTP Shortcuts`:
 - `projects`: `read_all`, `read_one`
@@ -169,8 +169,8 @@ Zweryfikowane szablony żądań **API**:
 
 ## 6. Otwarte po wdrożeniu (dalsze kroki)
 
-Wywiad projektowy `/grill-me` dla ergonomii Sub15 został domknięty w [docs/w2-sub15-ergonomics.md](./w2-sub15-ergonomics.md). Pozostałe otwarte tematy do weryfikacji w praktyce:
+Zweryfikowany plan wdrożenia ergonomii znajduje się w [docs/w2-sub15-ergonomics.md](./w2-sub15-ergonomics.md). Pozostałe otwarte tematy:
 
-1. **Test na żywo w aplikacji Vicu:** sprawdzenie na `Galaxy S22+`, czy natywny widget filtra `Deadliny` wyświetla licznik pozostałych dni i sortuje rosnąco po dacie końcowej, oraz decyzja o przycięciu dotychczasowych kafelków `HTTP Shortcuts`.
-2. **Cotygodniowy 0-tokenowy Radar Vikunji (po 1–2 tygodniach używania):** podpięcie wąskiego tokenu **tylko do odczytu** pod raport `/reflect` (stan `Inbox`, sprawy `czekam` >14 dni, „ogony” >30 dni, nadchodzące `Deadliny` 14 dni) bez utrzymywania osobnych skryptów ręcznych typu `Co teraz?`.
-3. **Jednoklikowy router `+ Zrzut` w `HTTP Shortcuts` (opcjonalnie):** wspólny kafelek-menu na ekranie telefonu kierujący szybkie wrzutki do `Vikunji` lub do `/brain-dump` w `konzi-core`.
+1. **Osobna sesja „psychologiczna” dla `Vikunja + Vicu`:** ułożenie docelowego modelu codziennego używania od realnych spraw użytkownika (uproszczenie etykiet i przypomnień, konfiguracja ustawień i widgetu **Vicu** na `Galaxy S22+`, weryfikacja baterii `Nieograniczone` — bez `HTTP Shortcuts`, które zostały odcięte od zadań).
+2. **0-tokenowy sync `CardDAV → CalDAV` na `g580` (z Arch PC / Ansible):** synchronizacja urodzin i rocznic z `Kontakty` do `Rocznice i Okazje` (wyłącznie wpisy z prefiksem UID; domyślne przypomnienia 7 dni przed o 18:00 + 1 dzień przed o 18:00).
+3. **Cotygodniowy 0-tokenowy Radar Vikunji (po ułożeniu i 1–2 tygodniach używania `Vicu`):** podpięcie wąskiego tokenu **tylko do odczytu** pod raport `/reflect` (stan `Inbox`, sprawy `czekam` >14 dni, „ogony” >30 dni, nadchodzące `Deadliny` 14 dni) bez utrzymywania osobnych skryptów ręcznych typu `Co teraz?`.
