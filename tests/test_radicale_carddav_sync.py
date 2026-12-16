@@ -213,6 +213,62 @@ class ICSGenerationTests(unittest.TestCase):
         )
         self.assertTrue(sync.inspect_existing_event(valid_managed, "konzi-carddav-sync-").is_managed)
 
+    def test_canonicalize_ics_ignores_radicale_vobject_reordering(self) -> None:
+        event = sync.ContactEvent(
+            uid="konzi-carddav-sync-0123456789abcdef",
+            source_uid="src-1",
+            kind="bday",
+            label="Urodziny",
+            display_name="Jan, Kowalski",
+            month=5,
+            day=15,
+            year=1995,
+        )
+        rendered = sync.render_ics(
+            event,
+            ("-P6DT6H", "-PT6H"),
+            dtstamp=datetime.datetime(2026, 12, 16, 12, 0, tzinfo=datetime.timezone.utc),
+        )
+        radicale_serialized = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "CALSCALE:GREGORIAN\r\n"
+            "PRODID:-//KonZi//Radicale CardDAV Sync 1.0//PL\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:konzi-carddav-sync-0123456789abcdef\r\n"
+            "DTSTART;VALUE=DATE:19950515\r\n"
+            "DTEND;VALUE=DATE:19950516\r\n"
+            "CATEGORIES:Rocznice i Okazje\r\n"
+            "CLASS:PRIVATE\r\n"
+            "DESCRIPTION:Rocznik: 1995\r\n"
+            "DTSTAMP:20261216T180000Z\r\n"
+            "RRULE:FREQ=YEARLY\r\n"
+            "STATUS:CONFIRMED\r\n"
+            "SUMMARY:🎂 Urodziny: Jan\\, Kowalski\r\n"
+            "TRANSP:TRANSPARENT\r\n"
+            "BEGIN:VALARM\r\n"
+            "ACTION:DISPLAY\r\n"
+            "DESCRIPTION:🎂 Urodziny: Jan\\, Kowalski\r\n"
+            "TRIGGER:-P6DT6H\r\n"
+            "END:VALARM\r\n"
+            "BEGIN:VALARM\r\n"
+            "ACTION:DISPLAY\r\n"
+            "DESCRIPTION:🎂 Urodziny: Jan\\, Kowalski\r\n"
+            "TRIGGER:-PT6H\r\n"
+            "END:VALARM\r\n"
+            "X-KONZI-MANAGED:carddav-sync\r\n"
+            "X-KONZI-SOURCE-UID:src-1\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        self.assertEqual(sync.canonicalize_ics(rendered), sync.canonicalize_ics(radicale_serialized))
+
+        changed_trigger = radicale_serialized.replace("TRIGGER:-PT6H", "TRIGGER:-PT1H")
+        self.assertNotEqual(sync.canonicalize_ics(rendered), sync.canonicalize_ics(changed_trigger))
+
+        changed_summary = radicale_serialized.replace("Jan\\, Kowalski", "Jan Nowak", 1)
+        self.assertNotEqual(sync.canonicalize_ics(rendered), sync.canonicalize_ics(changed_summary))
+
 
 class _MockDAVState:
     def __init__(self) -> None:
@@ -492,6 +548,62 @@ class MockDAVIntegrationTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual([r[0] for r in self.state.requests], ["REPORT"])
         self.assertIn("/konzi/rocznice/managed.ics", self.state.events)
+
+    def test_rerun_is_idempotent_when_server_reorders_ics_like_radicale(self) -> None:
+        self.state.vcards["/konzi/kontakty/c1.vcf"] = (
+            '"v1"',
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c1\r\nFN:Ola Nowak\r\n"
+            "BDAY:1998-07-10\r\n"
+            "END:VCARD\r\n",
+        )
+        rc1, data1 = self._run_cli()
+        self.assertEqual(rc1, 0)
+        self.assertEqual(data1["created"], 1)
+
+        stored_href, (_, _) = next(iter(self.state.events.items()))
+        event_uid = stored_href.rsplit("/", 1)[-1].removesuffix(".ics")
+        radicale_reordered = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "CALSCALE:GREGORIAN\r\n"
+            "PRODID:-//KonZi//Radicale CardDAV Sync 1.0//PL\r\n"
+            "BEGIN:VEVENT\r\n"
+            f"UID:{event_uid}\r\n"
+            "DTSTART;VALUE=DATE:19980710\r\n"
+            "DTEND;VALUE=DATE:19980711\r\n"
+            "CATEGORIES:Rocznice i Okazje\r\n"
+            "CLASS:PRIVATE\r\n"
+            "DESCRIPTION:Rocznik: 1998\r\n"
+            "DTSTAMP:20261216T190000Z\r\n"
+            "RRULE:FREQ=YEARLY\r\n"
+            "STATUS:CONFIRMED\r\n"
+            "SUMMARY:🎂 Urodziny: Ola Nowak\r\n"
+            "TRANSP:TRANSPARENT\r\n"
+            "BEGIN:VALARM\r\n"
+            "ACTION:DISPLAY\r\n"
+            "DESCRIPTION:🎂 Urodziny: Ola Nowak\r\n"
+            "TRIGGER:-P6DT6H\r\n"
+            "END:VALARM\r\n"
+            "BEGIN:VALARM\r\n"
+            "ACTION:DISPLAY\r\n"
+            "DESCRIPTION:🎂 Urodziny: Ola Nowak\r\n"
+            "TRIGGER:-PT6H\r\n"
+            "END:VALARM\r\n"
+            "X-KONZI-MANAGED:carddav-sync\r\n"
+            "X-KONZI-SOURCE-UID:c1\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        self.state.events[stored_href] = ('"radicale-etag-1"', radicale_reordered)
+        self.state.requests.clear()
+
+        rc2, data2 = self._run_cli()
+        self.assertEqual(rc2, 0)
+        self.assertEqual(data2["unchanged"], 1)
+        self.assertEqual(data2["created"], 0)
+        self.assertEqual(data2["updated"], 0)
+        self.assertEqual(data2["deleted"], 0)
+        self.assertEqual([r[0] for r in self.state.requests], ["REPORT", "REPORT"])
 
 
 if __name__ == "__main__":

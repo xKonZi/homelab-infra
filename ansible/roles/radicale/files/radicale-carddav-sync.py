@@ -619,15 +619,49 @@ def render_ics(
     return "\r\n".join(folded) + "\r\n"
 
 
-def canonicalize_ics(ics_text: str) -> list[str]:
-    """Return unfolded ICS lines stripped of volatile timestamp fields for idempotent diffing."""
-    canonical: list[str] = []
+def canonicalize_ics(ics_text: str) -> tuple[object, ...]:
+    """Return an order-independent component tree stripped of volatile timestamps."""
+    root_children: list[tuple[object, ...]] = []
+    stack: list[tuple[str, list[str], list[tuple[object, ...]]]] = []
+
     for line in unfold_lines(ics_text):
+        if not line.strip():
+            continue
         upper = line.upper()
+        if upper.startswith("BEGIN:"):
+            comp_name = upper[6:].strip()
+            stack.append((comp_name, [], []))
+            continue
+        if upper.startswith("END:"):
+            comp_name = upper[4:].strip()
+            if stack and stack[-1][0] == comp_name:
+                name, props, children = stack.pop()
+                node: tuple[object, ...] = (name, tuple(sorted(props)), tuple(sorted(children)))
+                if stack:
+                    stack[-1][2].append(node)
+                else:
+                    root_children.append(node)
+            elif stack:
+                stack[-1][1].append(f"MISMATCHED_END:{comp_name}")
+            else:
+                root_children.append((f"MISMATCHED_END:{comp_name}", (line,), ()))
+            continue
         if upper.startswith(("DTSTAMP:", "LAST-MODIFIED:")):
             continue
-        canonical.append(line)
-    return canonical
+        if stack:
+            stack[-1][1].append(line)
+        else:
+            root_children.append(("ROOT_PROP", (line,), ()))
+
+    while stack:
+        name, props, children = stack.pop()
+        unclosed: tuple[object, ...] = (f"UNCLOSED:{name}", tuple(sorted(props)), tuple(sorted(children)))
+        if stack:
+            stack[-1][2].append(unclosed)
+        else:
+            root_children.append(unclosed)
+
+    return tuple(sorted(root_children))
 
 
 def inspect_existing_event(

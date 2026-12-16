@@ -242,6 +242,135 @@ class WsizParserAndFormattingTests(unittest.TestCase):
         self.assertNotIn("SECRET_TOKEN", masked)
         self.assertIn("<WSIZ_ICS_URL>", masked)
 
+    def test_canonicalize_ics_ignores_radicale_vobject_reordering(self) -> None:
+        online_event = wsiz.NormalizedEvent(
+            uid="konzi-wsiz-sync-online-1",
+            source_uid="orig-online",
+            summary="💻 [W] Matematyka, część 1",
+            location="Online (Webex)",
+            description="Tryb: Online (Webex)\nLink: https://wsiz.webex.com/wsiz/j.php?MTID=abc",
+            url="https://wsiz.webex.com/wsiz/j.php?MTID=abc",
+            is_online=True,
+            is_all_day=False,
+            is_recurring=False,
+            start_date=None,
+            end_date=None,
+            start_dt=datetime.datetime(2026, 4, 17, 16, 10, tzinfo=datetime.timezone.utc),
+            end_dt=datetime.datetime(2026, 4, 17, 18, 45, tzinfo=datetime.timezone.utc),
+            tzid=None,
+            rrule="",
+            transp="OPAQUE",
+            reminder="-PT15M",
+        )
+        online_rendered = wsiz.render_ics(
+            online_event,
+            dtstamp=datetime.datetime(2026, 12, 16, 12, 0, tzinfo=datetime.timezone.utc),
+        )
+        online_radicale = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "CALSCALE:GREGORIAN\r\n"
+            "PRODID:-//KonZi//Radicale WSIiZ Sync 1.0//PL\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:konzi-wsiz-sync-online-1\r\n"
+            "DTSTART:20260417T161000Z\r\n"
+            "DTEND:20260417T184500Z\r\n"
+            "CATEGORIES:Studia\r\n"
+            "CLASS:PRIVATE\r\n"
+            "DESCRIPTION:Tryb: Online (Webex)\\nLink: https://wsiz.webex.com/wsiz/j.php?M\r\n"
+            " TID=abc\r\n"
+            "DTSTAMP:20261216T180000Z\r\n"
+            "LOCATION:Online (Webex)\r\n"
+            "STATUS:CONFIRMED\r\n"
+            "SUMMARY:💻 [W] Matematyka\\, część 1\r\n"
+            "TRANSP:OPAQUE\r\n"
+            "URL:https://wsiz.webex.com/wsiz/j.php?MTID=abc\r\n"
+            "BEGIN:VALARM\r\n"
+            "ACTION:DISPLAY\r\n"
+            "DESCRIPTION:💻 [W] Matematyka\\, część 1\r\n"
+            "TRIGGER:-PT15M\r\n"
+            "END:VALARM\r\n"
+            "X-KONZI-MANAGED:wsiz-ics-sync\r\n"
+            "X-KONZI-SOURCE-UID:orig-online\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        self.assertEqual(wsiz.canonicalize_ics(online_rendered), wsiz.canonicalize_ics(online_radicale))
+        self.assertNotEqual(
+            wsiz.canonicalize_ics(online_rendered),
+            wsiz.canonicalize_ics(online_radicale.replace("TRIGGER:-PT15M", "TRIGGER:-PT30M")),
+        )
+
+        rec_event = wsiz.NormalizedEvent(
+            uid="konzi-wsiz-sync-rec-1",
+            source_uid="orig-rec",
+            summary="[L] Sieci",
+            location="RZ RA22",
+            description="Tryb: Stacjonarne",
+            url=None,
+            is_online=False,
+            is_all_day=False,
+            is_recurring=True,
+            start_date=None,
+            end_date=None,
+            start_dt=datetime.datetime(2026, 4, 17, 10, 0),
+            end_dt=datetime.datetime(2026, 4, 17, 11, 30),
+            tzid="Europe/Warsaw",
+            rrule="FREQ=WEEKLY;COUNT=5",
+            transp="OPAQUE",
+            reminder=None,
+        )
+        rec_rendered = wsiz.render_ics(
+            rec_event,
+            dtstamp=datetime.datetime(2026, 12, 16, 12, 0, tzinfo=datetime.timezone.utc),
+        )
+        rec_radicale = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "CALSCALE:GREGORIAN\r\n"
+            "PRODID:-//KonZi//Radicale WSIiZ Sync 1.0//PL\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:Europe/Warsaw\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:19701025T030000\r\n"
+            "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\n"
+            "TZNAME:CET\r\n"
+            "TZOFFSETFROM:+0200\r\n"
+            "TZOFFSETTO:+0100\r\n"
+            "END:STANDARD\r\n"
+            "BEGIN:DAYLIGHT\r\n"
+            "DTSTART:19700329T020000\r\n"
+            "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\n"
+            "TZNAME:CEST\r\n"
+            "TZOFFSETFROM:+0100\r\n"
+            "TZOFFSETTO:+0200\r\n"
+            "END:DAYLIGHT\r\n"
+            "X-LIC-LOCATION:Europe/Warsaw\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:konzi-wsiz-sync-rec-1\r\n"
+            "DTSTART;TZID=Europe/Warsaw:20260417T100000\r\n"
+            "DTEND;TZID=Europe/Warsaw:20260417T113000\r\n"
+            "CATEGORIES:Studia\r\n"
+            "CLASS:PRIVATE\r\n"
+            "DESCRIPTION:Tryb: Stacjonarne\r\n"
+            "DTSTAMP:20261216T180000Z\r\n"
+            "LOCATION:RZ RA22\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=5\r\n"
+            "STATUS:CONFIRMED\r\n"
+            "SUMMARY:[L] Sieci\r\n"
+            "TRANSP:OPAQUE\r\n"
+            "X-KONZI-MANAGED:wsiz-ics-sync\r\n"
+            "X-KONZI-SOURCE-UID:orig-rec\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        self.assertEqual(wsiz.canonicalize_ics(rec_rendered), wsiz.canonicalize_ics(rec_radicale))
+        self.assertNotEqual(
+            wsiz.canonicalize_ics(rec_rendered),
+            wsiz.canonicalize_ics(rec_radicale.replace("LOCATION:RZ RA22", "LOCATION:RZ RA101")),
+        )
+
 
 class _MockServerState:
     def __init__(self) -> None:
@@ -490,6 +619,81 @@ class WsizMockIntegrationTests(unittest.TestCase):
         self.assertNotIn("/secret-feed/plan.ics", stderr)
         self.assertIn("<WSIZ_ICS_URL>", stderr)
         self.assertIn("/konzi/studia-wsiz/managed.ics", self.state.events)
+
+    def test_rerun_is_idempotent_when_server_reorders_ics_like_radicale(self) -> None:
+        self.state.ics_payload = (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+            "BEGIN:VEVENT\r\nUID:e1\r\n"
+            "SUMMARY:IN.INP.010 A W1 2026 Z Architektura systemów komputerowych\r\n"
+            "DTSTART;TZID=Central European Standard Time:20261016T162000\r\n"
+            "DTEND;TZID=Central European Standard Time:20261016T180000\r\n"
+            "LOCATION:https://wsiz.webex.com/wsiz/j.php?MTID=m123\r\n"
+            "END:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:e2\r\n"
+            "SUMMARY:IN.INP.009 A L4 2026 Z Bazy danych\r\n"
+            "DTSTART;TZID=Central European Standard Time:20261017T143000\r\n"
+            "DTEND;TZID=Central European Standard Time:20261017T161000\r\n"
+            "LOCATION:RZ RA22\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        rc1, data1, _ = self._run_cli()
+        self.assertEqual(rc1, 0)
+        self.assertEqual(data1["created"], 2)
+
+        def reorder_like_radicale(ics_text: str) -> str:
+            lines = wsiz.unfold_lines(ics_text)
+            cal_props: list[str] = []
+            ev_props: list[str] = []
+            alarms: list[list[str]] = []
+            cur_alarm: list[str] | None = None
+            in_ev = False
+            for line in lines:
+                if line == "BEGIN:VEVENT":
+                    in_ev = True
+                elif line == "END:VEVENT":
+                    in_ev = False
+                elif line == "BEGIN:VALARM":
+                    cur_alarm = []
+                elif line == "END:VALARM":
+                    assert cur_alarm is not None
+                    alarms.append(sorted(cur_alarm))
+                    cur_alarm = None
+                elif cur_alarm is not None:
+                    cur_alarm.append(line)
+                elif in_ev:
+                    if line.startswith("DTSTAMP:"):
+                        ev_props.append("DTSTAMP:20261216T190000Z")
+                    else:
+                        ev_props.append(line)
+                elif not line.startswith(("BEGIN:VCALENDAR", "END:VCALENDAR")):
+                    cal_props.append(line)
+            rebuilt = [
+                "BEGIN:VCALENDAR",
+                *sorted(cal_props),
+                "BEGIN:VEVENT",
+                *sorted(p for p in ev_props if not p.startswith("X-KONZI-")),
+                *[item for alarm in alarms for item in ("BEGIN:VALARM", *alarm, "END:VALARM")],
+                *sorted(p for p in ev_props if p.startswith("X-KONZI-")),
+                "END:VEVENT",
+                "END:VCALENDAR",
+            ]
+            folded: list[str] = []
+            for logical in rebuilt:
+                folded.extend(wsiz.fold_ics_line(logical))
+            return "\r\n".join(folded) + "\r\n"
+
+        for href, (_, body) in list(self.state.events.items()):
+            self.state.events[href] = ('"radicale-reordered"', reorder_like_radicale(body))
+
+        self.state.requests.clear()
+        rc2, data2, _ = self._run_cli()
+        self.assertEqual(rc2, 0)
+        self.assertEqual(data2["unchanged"], 2)
+        self.assertEqual(data2["created"], 0)
+        self.assertEqual(data2["updated"], 0)
+        self.assertEqual(data2["deleted"], 0)
+        self.assertEqual([r[0] for r in self.state.requests], ["GET", "REPORT"])
 
 
 if __name__ == "__main__":
