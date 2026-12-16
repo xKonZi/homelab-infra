@@ -35,6 +35,57 @@
         label: "{{ item.key }}"
       no_log: true
 
+    - name: Validate Radicale sync service account credentials
+      ansible.builtin.assert:
+        that:
+          - radicale_sync_user is defined
+          - radicale_sync_user is string
+          - radicale_sync_user | length > 0
+          - radicale_sync_user in radicale_users
+          - radicale_sync_password is defined
+          - radicale_sync_password is string
+          - radicale_sync_password | length > 0
+          - radicale_sync_password != "CHANGE_ME_RADICALE_SYNC_PASSWORD"
+          - ('"' not in radicale_sync_password)
+          - ('\n' not in radicale_sync_password)
+        quiet: true
+        fail_msg: >-
+          Radicale sync account secrets are missing or invalid. Ensure '{{ radicale_sync_user }}'
+          is defined under radicale_users and radicale_sync_password is set in
+          '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          (or disable radicale_carddav_sync_enabled and radicale_wsiz_sync_enabled).
+      when: (radicale_carddav_sync_enabled | bool) or (radicale_wsiz_sync_enabled | bool)
+      no_log: true
+
+    - name: Validate Radicale CardDAV-CalDAV sync collections
+      ansible.builtin.assert:
+        that:
+          - radicale_sync_contacts_collection != radicale_sync_target_collection
+        quiet: true
+        fail_msg: "radicale_sync_contacts_collection and radicale_sync_target_collection must differ."
+      when: radicale_carddav_sync_enabled | bool
+
+    - name: Validate Radicale WSIiZ Outlook ICS sync configuration and secret URL
+      ansible.builtin.assert:
+        that:
+          - radicale_wsiz_ics_url is defined
+          - radicale_wsiz_ics_url is string
+          - radicale_wsiz_ics_url | length > 0
+          - radicale_wsiz_ics_url != "CHANGE_ME_WSIZ_OUTLOOK_ICS_URL"
+          - radicale_wsiz_ics_url.startswith("https://")
+          - ('"' not in radicale_wsiz_ics_url)
+          - ('\n' not in radicale_wsiz_ics_url)
+          - radicale_wsiz_sync_target_collection != radicale_sync_contacts_collection
+          - radicale_wsiz_sync_target_collection != radicale_sync_target_collection
+        quiet: true
+        fail_msg: >-
+          WSIiZ ICS sync configuration is missing or invalid. Set radicale_wsiz_ics_url (https://...)
+          in '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          and ensure radicale_wsiz_sync_target_collection is isolated from other collections
+          (or set radicale_wsiz_sync_enabled=false).
+      when: radicale_wsiz_sync_enabled | bool
+      no_log: true
+
     - name: Check if radicale compose.yml is already deployed on host
       ansible.builtin.stat:
         path: "{{ radicale_stack_dir }}/compose.yml"
@@ -97,6 +148,15 @@
       no_log: true
       notify: Restart radicale container
 
+    - name: Render Radicale least-privilege rights ACL file
+      ansible.builtin.template:
+        src: rights.j2
+        dest: "{{ radicale_stack_dir }}/config/rights"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      notify: Restart radicale container
+
     - name: Start Radicale CalDAV/CardDAV stack
       community.docker.docker_compose_v2:
         project_src: "{{ radicale_stack_dir }}"
@@ -113,3 +173,109 @@
         mode: "0644"
       when: caddy_enabled | bool
       notify: Reload Caddy for radicale
+
+    - name: Deploy 0-token CardDAV to CalDAV sync service and systemd timer
+      when: radicale_carddav_sync_enabled | bool
+      block:
+        - name: Ensure Radicale sync environment directory exists
+          ansible.builtin.file:
+            path: "{{ radicale_carddav_sync_env_dir }}"
+            state: directory
+            owner: root
+            group: "{{ admin_user }}"
+            mode: "0750"
+
+        - name: Render Radicale sync environment file with service account credentials
+          ansible.builtin.template:
+            src: radicale-sync-env.j2
+            dest: "{{ radicale_carddav_sync_env_path }}"
+            owner: root
+            group: "{{ admin_user }}"
+            mode: "0640"
+          no_log: true
+
+        - name: Deploy Radicale CardDAV to CalDAV sync script
+          ansible.builtin.copy:
+            src: radicale-carddav-sync.py
+            dest: "{{ radicale_carddav_sync_script_path }}"
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Deploy systemd service unit for Radicale CardDAV sync
+          ansible.builtin.template:
+            src: radicale-carddav-sync.service.j2
+            dest: /etc/systemd/system/radicale-carddav-sync.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Reload systemd for radicale
+
+        - name: Deploy systemd timer unit for Radicale CardDAV sync
+          ansible.builtin.template:
+            src: radicale-carddav-sync.timer.j2
+            dest: /etc/systemd/system/radicale-carddav-sync.timer
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Reload systemd for radicale
+
+        - name: Enable and start Radicale CardDAV sync systemd timer
+          ansible.builtin.systemd_service:
+            name: radicale-carddav-sync.timer
+            daemon_reload: true
+            enabled: true
+            state: started
+
+    - name: Deploy 0-token WSIiZ Outlook ICS to CalDAV sync service and systemd timer
+      when: radicale_wsiz_sync_enabled | bool
+      block:
+        - name: Ensure Radicale WSIiZ sync environment directory exists
+          ansible.builtin.file:
+            path: "{{ radicale_wsiz_sync_env_dir }}"
+            state: directory
+            owner: root
+            group: "{{ admin_user }}"
+            mode: "0750"
+
+        - name: Render Radicale WSIiZ sync environment file with secret ICS URL
+          ansible.builtin.template:
+            src: radicale-wsiz-sync-env.j2
+            dest: "{{ radicale_wsiz_sync_env_path }}"
+            owner: root
+            group: "{{ admin_user }}"
+            mode: "0640"
+          no_log: true
+
+        - name: Deploy Radicale WSIiZ Outlook ICS sync script
+          ansible.builtin.copy:
+            src: radicale-wsiz-sync.py
+            dest: "{{ radicale_wsiz_sync_script_path }}"
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Deploy systemd service unit for Radicale WSIiZ sync
+          ansible.builtin.template:
+            src: radicale-wsiz-sync.service.j2
+            dest: /etc/systemd/system/radicale-wsiz-sync.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Reload systemd for radicale
+
+        - name: Deploy systemd timer unit for Radicale WSIiZ sync
+          ansible.builtin.template:
+            src: radicale-wsiz-sync.timer.j2
+            dest: /etc/systemd/system/radicale-wsiz-sync.timer
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Reload systemd for radicale
+
+        - name: Enable and start Radicale WSIiZ sync systemd timer
+          ansible.builtin.systemd_service:
+            name: radicale-wsiz-sync.timer
+            daemon_reload: true
+            enabled: true
+            state: started

@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab-infra, role: radicale)
+[Unit]
+Description=Run Radicale CardDAV to CalDAV Sync Periodically
+
+[Timer]
+OnCalendar={{ radicale_carddav_sync_schedule }}
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

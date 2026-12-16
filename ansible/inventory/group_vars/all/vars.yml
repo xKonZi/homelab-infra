@@ -173,6 +173,26 @@ radicale_stack_dir: /srv/stacks/radicale
 radicale_local_stack_dir: "{{ playbook_dir }}/../../stacks/radicale"
 radicale_caddy_snippet_src: "{{ caddy_local_stack_dir }}/conf.d/20-radicale.caddy"
 radicale_caddy_snippet_dest: "{{ caddy_stack_dir }}/conf.d/20-radicale.caddy"
+radicale_base_url: "https://cal.home.konzi.dev"
+radicale_owner_user: "{{ admin_user }}"
+radicale_carddav_sync_enabled: true
+radicale_sync_user: radicale-sync
+radicale_sync_contacts_collection: "{{ radicale_owner_user }}/kontakty"
+radicale_sync_target_collection: "{{ radicale_owner_user }}/07319b40-6cbf-6376-32f5-a33aa6d9232c"
+radicale_carddav_sync_schedule: "*-*-* 00/2:15:00"
+radicale_carddav_sync_reminders: "-P6DT6H,-PT6H"
+radicale_carddav_sync_uid_prefix: "konzi-carddav-sync-"
+radicale_carddav_sync_script_path: /usr/local/bin/radicale-carddav-sync
+radicale_carddav_sync_env_dir: /etc/radicale-sync
+radicale_carddav_sync_env_path: /etc/radicale-sync/env
+radicale_wsiz_sync_enabled: true
+radicale_wsiz_sync_target_collection: "{{ radicale_owner_user }}/a2cc0870-ed07-ce73-c846-7b1c90260725"
+radicale_wsiz_sync_schedule: "*-*-* 00/4:30:00"
+radicale_wsiz_sync_online_reminder: "-PT15M"
+radicale_wsiz_sync_uid_prefix: "konzi-wsiz-sync-"
+radicale_wsiz_sync_script_path: /usr/local/bin/radicale-wsiz-sync
+radicale_wsiz_sync_env_dir: /etc/radicale-wsiz-sync
+radicale_wsiz_sync_env_path: /etc/radicale-wsiz-sync/env
 
 # Task manager — Vikunja + PostgreSQL 17 (Stage W2.4, ADR-012)
 vikunja_enabled: true

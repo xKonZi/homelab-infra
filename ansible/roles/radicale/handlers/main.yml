@@ -31,3 +31,8 @@
     - caddy_enabled | bool
     - not ansible_check_mode
     - radicale_caddy_compose_file_stat.stat.exists
+
+- name: Reload systemd for radicale
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not ansible_check_mode

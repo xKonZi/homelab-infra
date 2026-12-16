@@ -1,6 +1,7 @@
 # Configuration for Radicale CalDAV/CardDAV server (Stage W2.3, ADR-012)
 # Deployed directly by Ansible to /srv/stacks/radicale/config/config (read-only mount).
-# User credentials (htpasswd + bcrypt) are templated separately into /config/users (mode 0600).
+# User credentials (/config/users, mode 0600) and ACL rules (/config/rights, mode 0644)
+# are rendered separately by Ansible.
 
 [server]
 hosts = 0.0.0.0:5232
@@ -16,7 +17,8 @@ htpasswd_encryption = bcrypt
 delay = 1
 
 [rights]
-type = owner_only
+type = from_file
+file = /config/rights
 
 [storage]
 type = multifilesystem

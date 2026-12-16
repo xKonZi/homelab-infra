@@ -1,0 +1,46 @@
+# Managed by Ansible (homelab-infra, role: radicale) — do not edit manually
+# Replicates Radicale owner_only for regular users and adds least-privilege
+# access for the sync service account.
+{% set sync_any_enabled = (radicale_carddav_sync_enabled | bool) or (radicale_wsiz_sync_enabled | bool) %}
+
+[root]
+user: .+
+collection:
+permissions: R
+
+[principal]
+{% if sync_any_enabled %}
+user: (?!{{ radicale_sync_user | regex_escape }}$).+
+{% else %}
+user: .+
+{% endif %}
+collection: {user}
+permissions: RW
+
+[calendars]
+{% if sync_any_enabled %}
+user: (?!{{ radicale_sync_user | regex_escape }}$).+
+{% else %}
+user: .+
+{% endif %}
+collection: {user}/[^/]+
+permissions: rw
+{% if radicale_carddav_sync_enabled | bool %}
+
+[sync-read-contacts]
+user: ^{{ radicale_sync_user | regex_escape }}$
+collection: ^{{ radicale_sync_contacts_collection | regex_escape }}$
+permissions: r
+
+[sync-write-anniversaries]
+user: ^{{ radicale_sync_user | regex_escape }}$
+collection: ^{{ radicale_sync_target_collection | regex_escape }}$
+permissions: rwdo
+{% endif %}
+{% if radicale_wsiz_sync_enabled | bool %}
+
+[sync-write-wsiz]
+user: ^{{ radicale_sync_user | regex_escape }}$
+collection: ^{{ radicale_wsiz_sync_target_collection | regex_escape }}$
+permissions: rwdo
+{% endif %}

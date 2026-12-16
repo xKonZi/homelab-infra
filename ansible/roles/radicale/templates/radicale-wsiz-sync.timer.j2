@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab-infra, role: radicale)
+[Unit]
+Description=Run WSIiZ Outlook ICS to Radicale Sync Periodically
+
+[Timer]
+OnCalendar={{ radicale_wsiz_sync_schedule }}
+Persistent=true
+RandomizedDelaySec=90
+
+[Install]
+WantedBy=timers.target
