@@ -85,24 +85,10 @@ Instrukcja wdrożenia, weryfikacji i wstępnej konfiguracji **Vikunji (`2.8.0`)*
 
 Pełny blueprint ergonomii i podziału ról między `Vikunję` a `Radicale` znajduje się w [docs/w2-sub15-ergonomics.md](./w2-sub15-ergonomics.md). Poniżej skrót aktualnej struktury w `Vikunji`:
 
-1. **Klient mobilny na `Galaxy S22+`:** natywna aplikacja **Vicu** (offline-first, widgety, lokalne przypomnienia, bateria w One UI ustawiona na **Nieograniczone**), zastępująca PWA w Firefoksie na telefonie (przeglądarkowe WWW zostaje na **Arch PC** / **Tab S10 Lite**).
-2. **3 płaskie projekty** (w polskim interfejsie domyślny projekt `Inbox` o ID `1` wyświetla się na pasku bocznym jako `Własna lista` — nie twórz duplikatu):
-   - `Inbox` (`id: 1`, domyślny projekt w ustawieniach ogólnych)
-   - `Osobiste` (`id: 2`)
-   - `Studia` (`id: 3`, zmiana nazwy z dawnego `Praca i Studia`)
-   - *(dawny projekt `Dom i Zakupy` o `id: 4` został wycofany — zakupy i przepisy trafią do przyszłej dedykowanej usługi kuchennej)*
-3. **3 etykiety** (pisownia małymi literami, bez etykiet energii i bez sztucznych statusów):
-   - `deadline` — nieprzekraczalne terminy (studia, czesne, rachunki), zawsze z prawdziwą datą końcową
-   - `obietnica` — bezterminowe zobowiązania wobec ludzi z notatką słów w opisie
-   - `czekam` — sprawy w zawieszeniu po cudzej stronie (w opisie data wysłania)
-4. **6 Zapisanych Filtrów** (w polskim interfejsie: **Nowy Filtr Stały** pod projektami):
-   - `Deadliny`: `done = false && labels in deadline` (`filter_include_nulls: false`)
-   - `Następne 7 dni`: `done = false && dueDate <= now+7d` (`filter_include_nulls: false`)
-   - `Następne 30 dni`: `done = false && dueDate <= now+30d` (`filter_include_nulls: false`)
-   - `Obietnice`: `done = false && labels in obietnica`
-   - `Czekam`: `done = false && labels in czekam`
-   - `Ogony`: `done = false && project = Osobiste && labels not in deadline && labels not in obietnica && labels not in czekam` (włączyć opcję uwzględniania zadań bez ustawionej wartości — `filter_include_nulls: true`, aby zadania bez etykiet nie znikały; zweryfikować w UI `2.8.0`)
-5. **Zadania cykliczne i przykładowe na start:** `Czesne na studiach` (`Studia`, `deadline`, co miesiąc), `Rachunki za mieszkanie` (`Osobiste`, `deadline`, co miesiąc) oraz pierwsze zadanie porządkowe, np. `Zamknąć nieużywane konto bankowe` w projekcie `Osobiste`.
+1. **Klient mobilny na `Galaxy S22+`:** natywna aplikacja **Vicu** (offline-first, widget `Inbox` na pulpicie, lokalne przypomnienia, bateria w One UI ustawiona na **Nieograniczone**), zastępująca PWA w Firefoksie na telefonie (przeglądarkowe WWW zostaje na **Arch PC** / **Tab S10 Lite**).
+2. **Płaska lista `Inbox` (`id: 1`):** domyślny projekt w ustawieniach ogólnych (w polskim interfejsie wyświetla się jako `Własna lista`), bez utrzymywania 3 etykiet i 6 filtrów stałych — jedynym wyróżnikiem jest obecność daty końcowej (`due_date`).
+3. **Automatyczny most `Vikunja → Radicale` (`Terminy`):** otwarte zadania z ustawioną datą trafiają co 15 min jako całodniowe wpisy **Wolny** do czerwonej kolekcji `Terminy` (`7b519db8-5e3a-efed-b930-4e40dceb3a53`, `#ef4444ff`), a po terminie przechodzą na **DZIŚ** z prefiksem `!-Nd ` aż do odhaczenia w **Vicu**; zadania bez daty („ogony”) zostają na widoku w widgecie **Vicu**.
+4. **Zadania cykliczne na start:** `Czesne na studiach` (co miesiąc) oraz `Rachunki za mieszkanie` (co miesiąc).
 
 ---
 
@@ -171,6 +157,5 @@ Zweryfikowane szablony żądań **API**:
 
 Zweryfikowany plan wdrożenia ergonomii znajduje się w [docs/w2-sub15-ergonomics.md](./w2-sub15-ergonomics.md). Pozostałe otwarte tematy:
 
-1. **Osobna sesja „psychologiczna” dla `Vikunja + Vicu`:** ułożenie docelowego modelu codziennego używania od realnych spraw użytkownika (uproszczenie etykiet i przypomnień, konfiguracja ustawień i widgetu **Vicu** na `Galaxy S22+`, weryfikacja baterii `Nieograniczone` — bez `HTTP Shortcuts`, które zostały odcięte od zadań).
-2. **0-tokenowy sync `CardDAV → CalDAV` na `g580` (z Arch PC / Ansible):** synchronizacja urodzin i rocznic z `Kontakty` do `Rocznice i Okazje` (wyłącznie wpisy z prefiksem UID; domyślne przypomnienia 7 dni przed o 18:00 + 1 dzień przed o 18:00).
-3. **Cotygodniowy 0-tokenowy Radar Vikunji (po ułożeniu i 1–2 tygodniach używania `Vicu`):** podpięcie wąskiego tokenu **tylko do odczytu** pod raport `/reflect` (stan `Inbox`, sprawy `czekam` >14 dni, „ogony” >30 dni, nadchodzące `Deadliny` 14 dni) bez utrzymywania osobnych skryptów ręcznych typu `Co teraz?`.
+1. **Wdrożenie z Arch PC mostu `radicale-vikunja-sync` (`feat/radicale-vikunja-sync`):** utworzyć w `Vikunji` (`Ustawienia → Tokeny API`) wąski token wyłącznie z uprawnieniem `tasks: read_all`, zapisać w Bitwardenie, dopisać `radicale_vikunja_api_token` do `~/ops/secops/homelab/g580.sops.yml`, uruchomić `ansible-lint` i `ansible-playbook playbooks/site.yml -K`, usunąć 3 ręczne wpisy testowe z `Terminy`, zweryfikować `--dry-run` + żywy sync i scalić gałąź do `main`.
+2. **Cotygodniowy 0-tokenowy Radar Vikunji (po 1–2 tygodniach używania `Vicu`):** podpięcie tego samego wąskiego tokenu **tylko do odczytu** pod raport `/reflect` (stan `Inbox`, „ogony” wiszące bez daty >30 dni, nadchodzące `Deadliny` 14 dni) bez utrzymywania osobnych skryptów ręcznych typu `Co teraz?`.

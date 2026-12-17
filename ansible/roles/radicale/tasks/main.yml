@@ -53,8 +53,8 @@
           Radicale sync account secrets are missing or invalid. Ensure '{{ radicale_sync_user }}'
           is defined under radicale_users and radicale_sync_password is set in
           '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
-          (or disable radicale_carddav_sync_enabled and radicale_wsiz_sync_enabled).
-      when: (radicale_carddav_sync_enabled | bool) or (radicale_wsiz_sync_enabled | bool)
+          (or disable radicale_carddav_sync_enabled, radicale_wsiz_sync_enabled, and radicale_vikunja_sync_enabled).
+      when: (radicale_carddav_sync_enabled | bool) or (radicale_wsiz_sync_enabled | bool) or (radicale_vikunja_sync_enabled | bool)
       no_log: true
 
     - name: Validate Radicale CardDAV-CalDAV sync collections
@@ -84,6 +84,29 @@
           and ensure radicale_wsiz_sync_target_collection is isolated from other collections
           (or set radicale_wsiz_sync_enabled=false).
       when: radicale_wsiz_sync_enabled | bool
+      no_log: true
+
+    - name: Validate Radicale Vikunja sync configuration and API token
+      ansible.builtin.assert:
+        that:
+          - radicale_vikunja_api_token is defined
+          - radicale_vikunja_api_token is string
+          - radicale_vikunja_api_token | length > 0
+          - radicale_vikunja_api_token != "CHANGE_ME_VIKUNJA_READONLY_API_TOKEN"
+          - ('"' not in radicale_vikunja_api_token)
+          - ('\n' not in radicale_vikunja_api_token)
+          - vikunja_base_url is defined
+          - vikunja_base_url.startswith("https://")
+          - radicale_vikunja_sync_target_collection != radicale_sync_contacts_collection
+          - radicale_vikunja_sync_target_collection != radicale_sync_target_collection
+          - radicale_vikunja_sync_target_collection != radicale_wsiz_sync_target_collection
+        quiet: true
+        fail_msg: >-
+          Vikunja CalDAV sync configuration is missing or invalid. Set radicale_vikunja_api_token
+          in '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          and ensure radicale_vikunja_sync_target_collection is isolated from other collections
+          (or set radicale_vikunja_sync_enabled=false).
+      when: radicale_vikunja_sync_enabled | bool
       no_log: true
 
     - name: Check if radicale compose.yml is already deployed on host
@@ -276,6 +299,59 @@
         - name: Enable and start Radicale WSIiZ sync systemd timer
           ansible.builtin.systemd_service:
             name: radicale-wsiz-sync.timer
+            daemon_reload: true
+            enabled: true
+            state: started
+
+    - name: Deploy 0-token Vikunja to CalDAV sync service and systemd timer
+      when: radicale_vikunja_sync_enabled | bool
+      block:
+        - name: Ensure Radicale Vikunja sync environment directory exists
+          ansible.builtin.file:
+            path: "{{ radicale_vikunja_sync_env_dir }}"
+            state: directory
+            owner: root
+            group: "{{ admin_user }}"
+            mode: "0750"
+
+        - name: Render Radicale Vikunja sync environment file with API token
+          ansible.builtin.template:
+            src: radicale-vikunja-sync-env.j2
+            dest: "{{ radicale_vikunja_sync_env_path }}"
+            owner: root
+            group: "{{ admin_user }}"
+            mode: "0640"
+          no_log: true
+
+        - name: Deploy Radicale Vikunja to CalDAV sync script
+          ansible.builtin.copy:
+            src: radicale-vikunja-sync.py
+            dest: "{{ radicale_vikunja_sync_script_path }}"
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Deploy systemd service unit for Radicale Vikunja sync
+          ansible.builtin.template:
+            src: radicale-vikunja-sync.service.j2
+            dest: /etc/systemd/system/radicale-vikunja-sync.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Reload systemd for radicale
+
+        - name: Deploy systemd timer unit for Radicale Vikunja sync
+          ansible.builtin.template:
+            src: radicale-vikunja-sync.timer.j2
+            dest: /etc/systemd/system/radicale-vikunja-sync.timer
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Reload systemd for radicale
+
+        - name: Enable and start Radicale Vikunja sync systemd timer
+          ansible.builtin.systemd_service:
+            name: radicale-vikunja-sync.timer
             daemon_reload: true
             enabled: true
             state: started

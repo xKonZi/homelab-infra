@@ -193,6 +193,14 @@ radicale_wsiz_sync_uid_prefix: "konzi-wsiz-sync-"
 radicale_wsiz_sync_script_path: /usr/local/bin/radicale-wsiz-sync
 radicale_wsiz_sync_env_dir: /etc/radicale-wsiz-sync
 radicale_wsiz_sync_env_path: /etc/radicale-wsiz-sync/env
+radicale_vikunja_sync_enabled: true
+radicale_vikunja_sync_target_collection: "{{ radicale_owner_user }}/7b519db8-5e3a-efed-b930-4e40dceb3a53"
+radicale_vikunja_sync_schedule: "*:00/15:00"
+radicale_vikunja_sync_reminders: ""
+radicale_vikunja_sync_uid_prefix: "konzi-vikunja-sync-"
+radicale_vikunja_sync_script_path: /usr/local/bin/radicale-vikunja-sync
+radicale_vikunja_sync_env_dir: /etc/radicale-vikunja-sync
+radicale_vikunja_sync_env_path: /etc/radicale-vikunja-sync/env
 
 # Task manager — Vikunja + PostgreSQL 17 (Stage W2.4, ADR-012)
 vikunja_enabled: true

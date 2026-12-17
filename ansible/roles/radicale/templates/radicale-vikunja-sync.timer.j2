@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab-infra, role: radicale)
+[Unit]
+Description=Run Vikunja to Radicale CalDAV Sync Periodically
+
+[Timer]
+OnCalendar={{ radicale_vikunja_sync_schedule }}
+Persistent=true
+RandomizedDelaySec=45
+
+[Install]
+WantedBy=timers.target
