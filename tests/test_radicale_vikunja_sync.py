@@ -238,7 +238,7 @@ def _make_handler(state: _MockServerState, expected_token: str) -> type[http.ser
 
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
-            if parsed.path != "/api/v1/tasks/all":
+            if parsed.path != "/api/v1/tasks":
                 self._send(404, b"not found", "text/plain")
                 return
             auth = self.headers.get("Authorization", "")

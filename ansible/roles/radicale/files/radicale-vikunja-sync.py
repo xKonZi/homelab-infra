@@ -678,7 +678,7 @@ class VikunjaSyncClient:
                 "page": str(page),
             }
         )
-        url = f"{self.config.vikunja_base_url}/api/v1/tasks/all?{query}"
+        url = f"{self.config.vikunja_base_url}/api/v1/tasks?{query}"
         req = urllib.request.Request(
             url,
             method="GET",
