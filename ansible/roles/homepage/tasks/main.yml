@@ -48,6 +48,7 @@
         - /srv/stacks
         - "{{ homepage_stack_dir }}"
         - "{{ homepage_stack_dir }}/config"
+        - "{{ homepage_stack_dir }}/images"
 
     - name: Deploy Homepage Docker Compose manifest
       ansible.builtin.copy:
@@ -93,6 +94,14 @@
           dest: custom.css
         - src: custom.js.j2
           dest: custom.js
+
+    - name: Deploy Homepage background wallpaper
+      ansible.builtin.copy:
+        src: wallpaper.jpg
+        dest: "{{ homepage_stack_dir }}/images/wallpaper.jpg"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
 
     - name: Start Homepage dashboard stack
       community.docker.docker_compose_v2:

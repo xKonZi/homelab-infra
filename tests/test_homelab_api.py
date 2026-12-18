@@ -409,6 +409,15 @@ class HomepageTemplateTests(unittest.TestCase):
             if name == "services.yaml.j2":
                 self.assertIn("{{HOMEPAGE_VAR_API_TOKEN}}", rendered)
                 self.assertIn("{{HOMEPAGE_VAR_VIKUNJA_TOKEN}}", rendered)
+                self.assertIn("enableTaskList: false", rendered)
+
+            if name == "widgets.yaml.j2":
+                self.assertIn("openmeteo", rendered)
+                self.assertIn("provider: google", rendered)
+
+        wallpaper_path = REPO_ROOT / "ansible" / "roles" / "homepage" / "files" / "wallpaper.jpg"
+        self.assertTrue(wallpaper_path.is_file(), "Missing Homepage wallpaper.jpg")
+        self.assertGreater(wallpaper_path.stat().st_size, 0, "Homepage wallpaper.jpg is empty")
 
     def test_all_required_readonly_skeleton_templates_exist(self) -> None:
         required_templates = (

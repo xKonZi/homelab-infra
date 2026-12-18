@@ -2,15 +2,32 @@
 title: KonZi Pulse
 theme: dark
 color: slate
-headerStyle: clean
-statusStyle: dot
+headerStyle: underlined
+statusStyle: basic
+cardBlur: sm
+background:
+  image: /images/wallpaper.jpg
+  blur: sm
+  saturate: 100
+  brightness: 75
+  opacity: 55
 layout:
-  Sprzęt i sieć:
+  Sprzęt:
+    icon: mdi-server
+    style: column
+  Sieć:
+    icon: mdi-lan
+    style: column
+  Usługi:
+    icon: mdi-apps
     style: row
     columns: 4
-  Usługi produkcyjne:
-    style: row
-    columns: 4
-  Skróty robocze:
-    style: row
-    columns: 4
+  Infra:
+    icon: mdi-shield-lock-outline
+    style: column
+  Codzienne i AI:
+    icon: mdi-star-four-points
+    style: column
+  Dev, Studia i Media:
+    icon: mdi-compass-outline
+    style: column

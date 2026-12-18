@@ -22,6 +22,7 @@ services:
       - HOMEPAGE_VAR_VIKUNJA_TOKEN=${HOMEPAGE_VAR_VIKUNJA_TOKEN:-}
     volumes:
       - ./config:/app/config:ro
+      - ./images:/app/public/images:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/healthcheck || exit 1"]
       interval: 60s

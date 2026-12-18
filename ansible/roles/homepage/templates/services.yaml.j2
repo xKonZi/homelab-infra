@@ -1,8 +1,27 @@
 # Managed by Ansible (homelab-infra, role: homepage)
-- Sprzęt i sieć:
+- Sprzęt:
+    - Lenovo g580:
+        icon: ubuntu-linux.png
+        widget:
+          type: customapi
+          url: http://caddy:{{ homelab_api_internal_caddy_port }}/v1/host/status
+          method: GET
+          headers:
+            Authorization: "Bearer {% raw %}{{HOMEPAGE_VAR_API_TOKEN}}{% endraw %}"
+          refreshInterval: 30000
+          mappings:
+            - field: ups_summary
+              label: UPS
+              format: text
+            - field: backup_summary
+              label: Backup
+              format: text
+            - field: hub_mode
+              label: Hub
+              format: text
+
     - Arch PC:
         icon: arch-linux.png
-        description: Stacja robocza (Tailscale)
         widget:
           type: customapi
           url: http://caddy:{{ homelab_api_internal_caddy_port }}/v1/arch-pc/status
@@ -18,34 +37,10 @@
               label: Ostatnio
               format: text
 
-    - Lenovo g580:
-        icon: ubuntu-linux.png
-        description: Serwer domowy 24/7
-        widget:
-          type: customapi
-          url: http://caddy:{{ homelab_api_internal_caddy_port }}/v1/host/status
-          method: GET
-          headers:
-            Authorization: "Bearer {% raw %}{{HOMEPAGE_VAR_API_TOKEN}}{% endraw %}"
-          refreshInterval: 30000
-          mappings:
-            - field: ram_summary
-              label: RAM
-              format: text
-            - field: ups_summary
-              label: UPS
-              format: text
-            - field: backup_summary
-              label: Backup
-              format: text
-            - field: hub_mode
-              label: Hub
-              format: text
-
+- Sieć:
     - Cudy TR3000:
         icon: router.png
         href: http://100.119.13.89
-        description: Router OpenWrt 25.12 (LuCI)
         widget:
           type: customapi
           url: http://caddy:{{ homelab_api_internal_caddy_port }}/v1/devices
@@ -61,10 +56,9 @@
               label: Sieć
               format: text
 
-    - Sieć Tailscale:
+    - Tailscale:
         icon: tailscale.png
         href: https://login.tailscale.com/admin/machines
-        description: Urządzenia w sieci mesh
         widget:
           type: customapi
           url: http://caddy:{{ homelab_api_internal_caddy_port }}/v1/devices
@@ -86,11 +80,10 @@
               label: Arch PC
               format: text
 
-- Usługi produkcyjne:
+- Usługi:
     - Vikunja:
         icon: vikunja.png
         href: https://tasks.home.konzi.dev
-        description: Zadania i terminy (Inbox)
         siteMonitor: http://vikunja:3456/api/v1/info
 {% if homepage_vikunja_widget_enabled | bool %}
         widget:
@@ -98,23 +91,24 @@
           url: http://vikunja:3456
           version: 2
           key: "{% raw %}{{HOMEPAGE_VAR_VIKUNJA_TOKEN}}{% endraw %}"
-          enableTaskList: true
+          enableTaskList: false
+          fields:
+            - tasks7d
+            - tasksOverdue
+            - tasksInProgress
 {% endif %}
 
     - Radicale:
         icon: radicale.png
         href: https://cal.home.konzi.dev
-        description: Kalendarz CalDAV i kontakty CardDAV
         siteMonitor: http://radicale:5232/.web/
 
     - ntfy:
         icon: ntfy.png
         href: https://ntfy.home.konzi.dev
-        description: Powiadomienia push homelabu
         siteMonitor: http://ntfy:8080/v1/health
 
     - Homelab API:
         icon: fastapi.png
         href: https://api.home.konzi.dev/v1/health
-        description: Centralne REST API sterowania
         siteMonitor: http://caddy:{{ homelab_api_internal_caddy_port }}/v1/health
