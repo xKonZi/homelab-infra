@@ -83,6 +83,12 @@
           dest: services.yaml
         - src: bookmarks.yaml.j2
           dest: bookmarks.yaml
+        - src: docker.yaml.j2
+          dest: docker.yaml
+        - src: kubernetes.yaml.j2
+          dest: kubernetes.yaml
+        - src: proxmox.yaml.j2
+          dest: proxmox.yaml
         - src: custom.css.j2
           dest: custom.css
         - src: custom.js.j2

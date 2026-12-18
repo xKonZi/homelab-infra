@@ -410,6 +410,26 @@ class HomepageTemplateTests(unittest.TestCase):
                 self.assertIn("{{HOMEPAGE_VAR_API_TOKEN}}", rendered)
                 self.assertIn("{{HOMEPAGE_VAR_VIKUNJA_TOKEN}}", rendered)
 
+    def test_all_required_readonly_skeleton_templates_exist(self) -> None:
+        required_templates = (
+            "settings.yaml.j2",
+            "widgets.yaml.j2",
+            "services.yaml.j2",
+            "bookmarks.yaml.j2",
+            "docker.yaml.j2",
+            "kubernetes.yaml.j2",
+            "proxmox.yaml.j2",
+            "custom.css.j2",
+            "custom.js.j2",
+        )
+        for name in required_templates:
+            self.assertTrue((HOMEPAGE_TEMPLATES_DIR / name).is_file(), f"Missing Homepage template: {name}")
+
+        for name in ("docker.yaml.j2", "kubernetes.yaml.j2", "proxmox.yaml.j2"):
+            raw = (HOMEPAGE_TEMPLATES_DIR / name).read_text(encoding="utf-8")
+            # Ensure YAML parses cleanly without errors (comments-only document parses to None).
+            self.assertIsNone(yaml.safe_load(raw), f"Expected disabled skeleton {name} to have no active config keys")
+
 
 if __name__ == "__main__":
     unittest.main()
