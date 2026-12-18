@@ -43,6 +43,7 @@ def load_rendered_healthcheck(detached_warn_hours: int = 24) -> Any:
         "{{ power_conservation_mode_path }}": "/tmp/nonexistent-conservation",
         "{{ agent_host_hub_keep_versions }}": "2",
         "{{ agent_host_hub_detached_warn_hours }}": str(detached_warn_hours),
+        "{{ homelab_api_health_mirror_path }}": "/tmp/nonexistent-homelab-health/latest.json",
         "{{ ntfy_notify_script_path }}": "/tmp/nonexistent-notify",
         "{{ ntfy_topics.alerts }}": "alerts",
         "{{ server_hostname }}": "g580",

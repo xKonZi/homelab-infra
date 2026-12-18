@@ -63,16 +63,14 @@
         owner: root
         group: root
         mode: "0644"
-      register: homelab_api_tmpfiles_cfg
 
-    - name: Apply systemd-tmpfiles for homelab-api runtime directory
-      ansible.builtin.command:
-        argv:
-          - /usr/bin/systemd-tmpfiles
-          - --create
-          - /etc/tmpfiles.d/homelab-api.conf
-      when: homelab_api_tmpfiles_cfg.changed
-      changed_when: true
+    - name: Ensure homelab-api runtime directory exists
+      ansible.builtin.file:
+        path: "{{ homelab_api_runtime_dir }}"
+        state: directory
+        owner: "{{ homelab_api_user }}"
+        group: "{{ homelab_api_group }}"
+        mode: "0755"
 
     - name: Deploy homelab-api Python service script
       ansible.builtin.copy:
