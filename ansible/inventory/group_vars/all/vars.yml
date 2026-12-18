@@ -100,6 +100,10 @@ agent_host_healthcheck_disk_paths:
   - /
   - /srv
 agent_host_hub_keep_versions: 2
+agent_host_hub_detached_warn_hours: 24
+agent_host_hub_auto_reclaim_enabled: true
+agent_host_hub_auto_reclaim_schedule: "*-*-* 04:30:00"
+agent_host_hub_auto_reclaim_min_idle_minutes: 15
 agent_host_chat_archiver_enabled: true
 agent_host_chat_archiver_schedule: "*-*-* 04:00:00"
 agent_host_chat_archiver_inactive_days: 7

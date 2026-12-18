@@ -21,6 +21,7 @@ AC_PATH = Path("/sys/class/power_supply/{{ power_ac_adapter_name }}/uevent")
 BAT_PATH = Path("/sys/class/power_supply/{{ power_battery_name }}/uevent")
 CONSERVATION_PATH = Path("{{ power_conservation_mode_path }}")
 KEEP_VERSIONS = {{ agent_host_hub_keep_versions }}
+DETACHED_WARN_HOURS = {{ agent_host_hub_detached_warn_hours }}
 STATE_FILE = Path.home() / ".local" / "state" / "homelab-health" / "latest.json"
 DAEMON_DIR = Path.home() / ".gemini" / "antigravity" / "daemon"
 HUB_BIN_DIR = Path.home() / ".antigravity-hub-server" / "bin"
@@ -216,6 +217,38 @@ def is_pid_alive(pid: int) -> bool:
         return True
 
 
+def parse_proc_stat_age_seconds(
+    stat_text: str,
+    uptime_seconds: float,
+    clk_tck: int,
+) -> float | None:
+    """Compute process age in seconds from /proc/<pid>/stat and /proc/uptime."""
+    if clk_tck <= 0 or ")" not in stat_text:
+        return None
+    after_comm = stat_text.rsplit(")", 1)[1].split()
+    if len(after_comm) <= 19:
+        return None
+    try:
+        start_ticks = int(after_comm[19])
+    except ValueError:
+        return None
+    if start_ticks < 0:
+        return None
+    return max(0.0, uptime_seconds - (start_ticks / float(clk_tck)))
+
+
+def get_process_age_seconds(pid: int) -> float | None:
+    """Read /proc/<pid>/stat and /proc/uptime to determine process age in seconds."""
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        uptime_text = Path("/proc/uptime").read_text(encoding="utf-8", errors="replace")
+        uptime_seconds = float(uptime_text.split()[0])
+        clk_tck = os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+    return parse_proc_stat_age_seconds(stat_text, uptime_seconds, clk_tck)
+
+
 def version_key(name: str) -> tuple[int, ...]:
     """Extract numeric version tuple from '<ver>-x64' directory name."""
     ver = name[:-4] if name.endswith("-x64") else name
@@ -269,15 +302,35 @@ def check_antigravity_hub(warnings: list[str], dry_run: bool, no_prune: bool) ->
 
     live_pid = live_daemon["pid"] if live_daemon else None
     systemd_managed = bool(live_pid and active_state == "active" and main_pid == live_pid)
+    detached_age_hours: float | None = None
+    detached_within_grace: bool | None = None
 
     if live_pid and systemd_managed:
         mode = "systemd"
     elif live_pid:
         mode = "detached"
-        warnings.append(
-            f"language_server (PID {live_pid}, v{live_daemon.get('version')}) is running outside "
-            "antigravity-hub.service; run 'agy-hub-reclaim' after finishing your session"
+        detached_age_seconds = get_process_age_seconds(live_pid)
+        detached_age_hours = (
+            round(detached_age_seconds / 3600.0, 2)
+            if detached_age_seconds is not None
+            else None
         )
+        detached_within_grace = bool(
+            DETACHED_WARN_HOURS > 0
+            and detached_age_seconds is not None
+            and detached_age_seconds < DETACHED_WARN_HOURS * 3600
+        )
+        if not detached_within_grace:
+            if DETACHED_WARN_HOURS > 0:
+                warnings.append(
+                    f"language_server (PID {live_pid}, v{live_daemon.get('version')}) has been running outside "
+                    f"antigravity-hub.service for over {DETACHED_WARN_HOURS}h; run 'agy-hub-reclaim' after finishing your session"
+                )
+            else:
+                warnings.append(
+                    f"language_server (PID {live_pid}, v{live_daemon.get('version')}) is running outside "
+                    "antigravity-hub.service; run 'agy-hub-reclaim' after finishing your session"
+                )
     else:
         mode = "stopped"
         warnings.append("No live language_server process detected")
@@ -315,6 +368,9 @@ def check_antigravity_hub(warnings: list[str], dry_run: bool, no_prune: bool) ->
     return {
         "mode": mode,
         "systemd_managed": systemd_managed,
+        "detached_age_hours": detached_age_hours,
+        "detached_warn_after_hours": DETACHED_WARN_HOURS,
+        "detached_within_grace": detached_within_grace,
         "service": {
             "active_state": active_state,
             "sub_state": sub_state,

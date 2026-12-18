@@ -1,0 +1,11 @@
+# Managed by Ansible
+[Unit]
+Description=Run Antigravity Hub Idle Auto-Reclaim During Quiet Hours
+
+[Timer]
+OnCalendar={{ agent_host_hub_auto_reclaim_schedule }}
+Persistent=false
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

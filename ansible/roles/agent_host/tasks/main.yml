@@ -138,6 +138,17 @@
           dest: konzi-reflect-remind
       when: agent_host_automations_enabled | bool
 
+    - name: Deploy agy-hub-auto-reclaim script
+      ansible.builtin.copy:
+        src: agy-hub-auto-reclaim.py
+        dest: "/home/{{ admin_user }}/.local/bin/agy-hub-auto-reclaim"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0700"
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_hub_auto_reclaim_enabled | bool
+
     - name: Deploy homelab-healthcheck user systemd unit and timer
       ansible.builtin.template:
         src: "{{ item }}.j2"
@@ -195,6 +206,21 @@
       when:
         - agent_host_automations_enabled | bool
         - agent_host_reflect_remind_enabled | bool
+
+    - name: Deploy agy-hub-auto-reclaim user systemd unit and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/home/{{ admin_user }}/.config/systemd/user/{{ item }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop:
+        - agy-hub-auto-reclaim.service
+        - agy-hub-auto-reclaim.timer
+      notify: Reload user systemd daemon
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_hub_auto_reclaim_enabled | bool
 
     - name: Enable and start homelab-healthcheck user timer
       ansible.builtin.systemd_service:
@@ -263,3 +289,28 @@
         - agent_host_automations_enabled | bool
         - agent_host_reflect_remind_enabled | bool
         - not ansible_check_mode or agent_host_reflect_remind_timer_stat.stat.exists
+
+    - name: Check if agy-hub-auto-reclaim user timer unit exists on host
+      ansible.builtin.stat:
+        path: "/home/{{ admin_user }}/.config/systemd/user/agy-hub-auto-reclaim.timer"
+      register: agent_host_hub_auto_reclaim_timer_stat
+      check_mode: false
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_hub_auto_reclaim_enabled | bool
+
+    - name: Enable and start agy-hub-auto-reclaim user timer
+      ansible.builtin.systemd_service:
+        name: agy-hub-auto-reclaim.timer
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: started
+      become: false
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}/bus"
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_hub_auto_reclaim_enabled | bool
+        - not ansible_check_mode or agent_host_hub_auto_reclaim_timer_stat.stat.exists

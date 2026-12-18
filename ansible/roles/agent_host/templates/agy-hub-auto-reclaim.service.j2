@@ -1,0 +1,8 @@
+# Managed by Ansible
+[Unit]
+Description=Antigravity Hub Quiet-Hours Idle Auto-Reclaim
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/agy-hub-auto-reclaim --min-idle-minutes {{ agent_host_hub_auto_reclaim_min_idle_minutes }}
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
