@@ -54,7 +54,7 @@
         state: directory
         owner: "{{ admin_user }}"
         group: "{{ homelab_api_group }}"
-        mode: "0750"
+        mode: "2750"
 
     - name: Deploy systemd-tmpfiles configuration for homelab-api runtime directory
       ansible.builtin.template:
