@@ -1,0 +1,29 @@
+---
+- name: Restart homelab-api service
+  ansible.builtin.systemd_service:
+    name: homelab-api.service
+    daemon_reload: true
+    state: restarted
+  when:
+    - homelab_api_enabled | bool
+    - not ansible_check_mode
+
+- name: Reload Caddy for homelab_api
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - compose
+      - exec
+      - -T
+      - caddy
+      - caddy
+      - reload
+      - --config
+      - /etc/caddy/Caddyfile
+    chdir: "{{ caddy_stack_dir }}"
+  changed_when: true
+  when:
+    - homelab_api_enabled | bool
+    - caddy_enabled | bool
+    - not ansible_check_mode
+    - homelab_api_caddy_compose_file_stat.stat.exists

@@ -1,0 +1,28 @@
+# Managed by Ansible
+[Unit]
+Description=Homelab Zero-Token Control Plane REST API (Unix Socket)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+Before=docker.service
+
+[Service]
+Type=simple
+User={{ homelab_api_user }}
+Group={{ homelab_api_group }}
+EnvironmentFile={{ homelab_api_env_path }}
+ExecStart={{ homelab_api_script_path }}
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=homelab-api
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=-{{ homelab_api_health_mirror_dir }}
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

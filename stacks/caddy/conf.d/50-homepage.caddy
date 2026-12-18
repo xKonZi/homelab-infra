@@ -1,0 +1,5 @@
+# Reverse proxy for Homepage dashboard (Stage 0 / KonZi Pulse, ADR-012)
+@pulse host pulse.home.konzi.dev
+handle @pulse {
+	reverse_proxy homepage:3000
+}

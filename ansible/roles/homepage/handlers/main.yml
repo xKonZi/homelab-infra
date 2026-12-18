@@ -1,0 +1,31 @@
+---
+- name: Recreate homepage container
+  community.docker.docker_compose_v2:
+    project_src: "{{ homepage_stack_dir }}"
+    pull: missing
+    recreate: always
+    state: present
+  when:
+    - homepage_enabled | bool
+    - not ansible_check_mode
+    - homepage_compose_file_stat.stat.exists
+
+- name: Reload Caddy for homepage
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - compose
+      - exec
+      - -T
+      - caddy
+      - caddy
+      - reload
+      - --config
+      - /etc/caddy/Caddyfile
+    chdir: "{{ caddy_stack_dir }}"
+  changed_when: true
+  when:
+    - homepage_enabled | bool
+    - caddy_enabled | bool
+    - not ansible_check_mode
+    - homepage_caddy_compose_file_stat.stat.exists

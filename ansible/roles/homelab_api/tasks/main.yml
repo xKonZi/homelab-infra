@@ -1,0 +1,142 @@
+---
+- name: Deploy homelab-api Unix-socket REST control plane service
+  when: homelab_api_enabled | bool
+  block:
+    - name: Validate homelab-api secrets and MAC address are configured
+      ansible.builtin.assert:
+        that:
+          - homelab_api_token is defined
+          - homelab_api_token is string
+          - homelab_api_token | length >= 16
+          - homelab_api_token != "CHANGE_ME_HOMELAB_API_BEARER_TOKEN_HEX32"
+          - homelab_api_arch_pc_mac is defined
+          - homelab_api_arch_pc_mac is string
+          - homelab_api_arch_pc_mac is regex('^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$')
+          - ntfy_g580_token is defined
+          - ntfy_g580_token is string
+          - ntfy_g580_token | length > 0
+          - ntfy_g580_token != "CHANGE_ME_NTFY_G580_TOKEN"
+        quiet: true
+        fail_msg: >-
+          homelab-api secrets are missing, malformed, or still use placeholder values.
+          Define homelab_api_token, homelab_api_arch_pc_mac, and ntfy_g580_token in
+          '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          (or pass --skip-tags homelab_api).
+      no_log: true
+
+    - name: Ensure dedicated system group exists for homelab-api
+      ansible.builtin.group:
+        name: "{{ homelab_api_group }}"
+        system: true
+        state: present
+
+    - name: Ensure dedicated system user exists for homelab-api
+      ansible.builtin.user:
+        name: "{{ homelab_api_user }}"
+        group: "{{ homelab_api_group }}"
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+        comment: "Isolated service account for homelab-api"
+        state: present
+
+    - name: Ensure homelab-api environment directory exists
+      ansible.builtin.file:
+        path: "{{ homelab_api_env_dir }}"
+        state: directory
+        owner: root
+        group: "{{ homelab_api_group }}"
+        mode: "0750"
+
+    - name: Ensure healthcheck mirror directory exists with read access for homelab-api
+      ansible.builtin.file:
+        path: "{{ homelab_api_health_mirror_dir }}"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ homelab_api_group }}"
+        mode: "0750"
+
+    - name: Deploy systemd-tmpfiles configuration for homelab-api runtime directory
+      ansible.builtin.template:
+        src: homelab-api-tmpfiles.conf.j2
+        dest: /etc/tmpfiles.d/homelab-api.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: homelab_api_tmpfiles_cfg
+
+    - name: Apply systemd-tmpfiles for homelab-api runtime directory
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/systemd-tmpfiles
+          - --create
+          - /etc/tmpfiles.d/homelab-api.conf
+      when: homelab_api_tmpfiles_cfg.changed
+      changed_when: true
+
+    - name: Deploy homelab-api Python service script
+      ansible.builtin.copy:
+        src: homelab-api.py
+        dest: "{{ homelab_api_script_path }}"
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart homelab-api service
+
+    - name: Render homelab-api environment file with secrets
+      ansible.builtin.template:
+        src: homelab-api-env.j2
+        dest: "{{ homelab_api_env_path }}"
+        owner: root
+        group: "{{ homelab_api_group }}"
+        mode: "0640"
+      no_log: true
+      notify: Restart homelab-api service
+
+    - name: Deploy homelab-api systemd service unit
+      ansible.builtin.template:
+        src: homelab-api.service.j2
+        dest: /etc/systemd/system/homelab-api.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart homelab-api service
+
+    - name: Check if homelab-api systemd unit exists on host
+      ansible.builtin.stat:
+        path: /etc/systemd/system/homelab-api.service
+      register: homelab_api_unit_stat
+      check_mode: false
+
+    - name: Enable and start homelab-api service
+      ansible.builtin.systemd_service:
+        name: homelab-api.service
+        daemon_reload: true
+        enabled: true
+        state: started
+      when: not ansible_check_mode or homelab_api_unit_stat.stat.exists
+
+    - name: Check if Caddy compose.yml is deployed on host
+      ansible.builtin.stat:
+        path: "{{ caddy_stack_dir }}/compose.yml"
+      register: homelab_api_caddy_compose_file_stat
+      check_mode: false
+
+    - name: Ensure Caddy conf.d directory exists before deploying homelab-api snippet
+      ansible.builtin.file:
+        path: "{{ caddy_stack_dir }}/conf.d"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0755"
+      when: caddy_enabled | bool
+
+    - name: Deploy Caddy reverse proxy snippet for homelab-api
+      ansible.builtin.copy:
+        src: "{{ homelab_api_caddy_snippet_src }}"
+        dest: "{{ homelab_api_caddy_snippet_dest }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      when: caddy_enabled | bool
+      notify: Reload Caddy for homelab_api

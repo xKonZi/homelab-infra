@@ -32,6 +32,23 @@ Projekt stanowi fundament infrastruktury **Etapów W0–W1** pod lekkie usługi 
 | **Powiadomienia (W2.2)** | `ntfy` (`binwiederhier/ntfy:v2.38.3`, non-root, `read_only`, `deny-all`, za `ntfy.home.konzi.dev`), 3 tematy (`alerts`, `jobs`, `reminders`), wspólny nadajnik `homelab-notify`, alerty z odwołaniami (*recovery*) dla `Restic`, `UPS Guard` (histereza `5/5 min`), `homelab-healthcheck` oraz przypominajka `Weekly Reflect` (`20:00`) |
 | **Kalendarz i kontakty (W2.3)** | `Radicale` (`tomsquest/docker-radicale:3.9.3.1`, non-root `1000:1000`, `read_only`, `cap_drop: ALL`, `mem_limit: 128m`, za `cal.home.konzi.dev` + przekierowania `/.well-known`), autoryzacja `htpasswd + bcrypt` (`radicale_users` w `SOPS`), least-privilege ACL `from_file` (`owner_only` dla `konzi` + wąskie konto serwisowe `radicale-sync`), trzy 0-tokenowe timery `systemd` (`radicale-carddav-sync`, `radicale-wsiz-sync`, `radicale-vikunja-sync`), płaskie pliki pod `/srv` objęte backupem Restic |
 | **Zadania (W2.4)** | `Vikunja` (`vikunja/vikunja:2.8.0`) + `postgres:17.12-alpine` (`read_only`, `cap_drop: ALL`, odizolowana sieć `vikunja_internal`, za `tasks.home.konzi.dev`), Model 1 Sub15 (bez rejestracji, bez CalDAV, bez SMTP), logiczny zrzut `pg_dump` przez hak `/etc/restic/pre-backup.d/10-vikunja-pg-dump.sh` |
+| **Control Plane REST API (Etap 0)** | `homelab-api` (Python stdlib na gnieździe Unix `/run/homelab-api/api.sock`, izolowany użytkownik `homelab-api`, limit `64M` RAM, bez otwartych portów TCP), za `api.home.konzi.dev` i wewnętrznym mostem Caddy `8081`; autoryzacja Bearer, status `g580` (RAM, dyski, UPS, lustro healthchecka Restic/Hub), lista urządzeń z `tailscale status --json`, WoL dla Arch PC z trybem szybkim pod zegarek + powiadomieniem zwrotnym `ntfy` |
+| **Dashboard (Etap 0)** | `Homepage` (`ghcr.io/gethomepage/homepage:v2.10.0`, non-root `1000:1000`, `read_only`, `cap_drop: ALL`, `mem_limit: 256m`, bez `docker.sock`), za `pulse.home.konzi.dev`; kontrolki sprzętu z `homelab-api`, statusy HTTP usług oraz natywny widget `Vikunja` v2 |
+
+---
+
+## Mapa poddomen Tier 1 (`*.home.konzi.dev`)
+
+Wszystkie usługi prywatne działają wyłącznie po **Tailscale** za wspólnym wildcardowym certyfikatem Let's Encrypt (`*.home.konzi.dev`) w **Caddy** (ADR-012):
+
+| Poddomena | Rola | Usługa / Backend | Stan |
+| :--- | :--- | :--- | :--- |
+| `ntfy.home.konzi.dev` | Powiadomienia push | `ntfy` (`stacks/ntfy`) | Produkcja (W2.2) |
+| `cal.home.konzi.dev` | Kalendarz CalDAV i kontakty CardDAV | `Radicale` (`stacks/radicale`) | Produkcja (W2.3) |
+| `tasks.home.konzi.dev` | Zadania i terminy | `Vikunja` (`stacks/vikunja`) | Produkcja (W2.4) |
+| `api.home.konzi.dev` | Centralne REST API sterowania i statusu | `homelab-api` (`systemd` + Unix socket) | Etap 0 (`homelab_api`) |
+| `pulse.home.konzi.dev` | Ekran startowy / dashboard homelabu | `Homepage` (`stacks/homepage`) | Etap 0 (`homepage`) |
+| `status.home.konzi.dev` | Lekki endpoint testowy / rezerwa pod monitoring | `00-status.caddy` (rezerwa np. pod `Uptime Kuma`) | Zaślepka TLS |
 
 ---
 
@@ -48,6 +65,7 @@ homelab-infra/
 │   ├── w1-verification-checklist.md     # Testy odbiorcze Etapu W1
 │   ├── w1-audit-report.md               # Raport z 7-dniowego audytu workflowu W1 (GO dla W2)
 │   ├── w2-4-vikunja-runbook.md          # Wdrożenie, weryfikacja i konfiguracja Sub15 dla Vikunji (W2.4)
+│   ├── w2-stage0-control-plane-runbook.md # Wdrożenie i testy Etapu 0 (homelab-api + Homepage)
 │   └── w2-sub15-ergonomics.md           # Blueprint ergonomii Sub15 dla Radicale, CardDAV i Vikunji
 ├── ansible/
 │   ├── ansible.cfg
@@ -71,6 +89,8 @@ homelab-infra/
 │       ├── agent_host/
 │       ├── backup/
 │       ├── caddy/
+│       ├── homelab_api/
+│       ├── homepage/
 │       ├── ntfy/
 │       ├── radicale/
 │       └── vikunja/
@@ -85,7 +105,12 @@ homelab-infra/
     │       ├── 00-status.caddy
     │       ├── 10-ntfy.caddy
     │       ├── 20-radicale.caddy
-    │       └── 30-vikunja.caddy
+    │       ├── 30-vikunja.caddy
+    │       ├── 40-homelab-api.caddy
+    │       └── 50-homepage.caddy
+    ├── homepage/                        # Etap 0: Dashboard KonZi Pulse (pulse.home.konzi.dev)
+    │   ├── compose.yml
+    │   └── .env.example
     ├── ntfy/                            # Faza W2.2: prywatny serwer powiadomień push (ntfy.home.konzi.dev)
     │   ├── compose.yml
     │   └── server.yml.example

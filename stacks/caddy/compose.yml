@@ -25,6 +25,7 @@ services:
       - ./conf.d:/etc/caddy/conf.d:ro
       - ./data:/data
       - ./config:/config
+      - /run/homelab-api:/run/homelab-api
     networks:
       - proxy
 

@@ -1,0 +1,5 @@
+# Reverse proxy for Homelab REST API (Stage 0, ADR-012)
+@api host api.home.konzi.dev
+handle @api {
+	reverse_proxy unix//run/homelab-api/api.sock
+}

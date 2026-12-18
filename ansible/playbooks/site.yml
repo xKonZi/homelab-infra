@@ -71,6 +71,9 @@
     - role: backup
       tags:
         - backup
+    - role: homelab_api
+      tags:
+        - homelab_api
     - role: caddy
       tags:
         - caddy
@@ -83,3 +86,6 @@
     - role: vikunja
       tags:
         - vikunja
+    - role: homepage
+      tags:
+        - homepage

@@ -1,0 +1,415 @@
+"""Unit and Unix-socket integration tests for homelab-api and Homepage templates."""
+
+from __future__ import annotations
+
+import http.client
+import http.server
+import importlib.util
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+HOMELAB_API_PATH = REPO_ROOT / "ansible" / "roles" / "homelab_api" / "files" / "homelab-api.py"
+HOMEPAGE_TEMPLATES_DIR = REPO_ROOT / "ansible" / "roles" / "homepage" / "templates"
+
+_SPEC = importlib.util.spec_from_file_location("homelab_api", HOMELAB_API_PATH)
+assert _SPEC is not None and _SPEC.loader is not None
+homelab_api = importlib.util.module_from_spec(_SPEC)
+sys.modules["homelab_api"] = homelab_api
+_SPEC.loader.exec_module(homelab_api)
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection over a local AF_UNIX socket."""
+
+    def __init__(self, socket_path: Path, timeout: float = 5.0) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._socket_path = str(socket_path)
+
+    def connect(self) -> None:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self._socket_path)
+        self.sock = sock
+
+
+class _MockNtfyServer(http.server.ThreadingHTTPServer):
+    """Local HTTP mock for ntfy push endpoint."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.event = threading.Event()
+        super().__init__(("127.0.0.1", 0), _MockNtfyHandler)
+
+
+class _MockNtfyHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+    def do_POST(self) -> None:  # noqa: N802
+        srv: _MockNtfyServer = self.server  # type: ignore[assignment]
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        body = self.rfile.read(length).decode("utf-8", errors="replace") if length else ""
+        srv.requests.append(
+            {
+                "path": self.path,
+                "auth": self.headers.get("Authorization"),
+                "title": self.headers.get("Title"),
+                "tags": self.headers.get("Tags"),
+                "body": body,
+            }
+        )
+        srv.event.set()
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+class HomelabApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory(prefix="hapi-")
+        self.tmp_path = Path(self.tmpdir.name)
+        self.sock_path = self.tmp_path / "api.sock"
+        self.mirror_path = self.tmp_path / "latest.json"
+        self.api_token = "test-bearer-token-0123456789abcdef"
+        self.ntfy_token = "tk_testntfytoken0123456789abcdefg"
+        self.arch_mac = "AA:BB:CC:DD:EE:FF"
+
+        self.ntfy_srv = _MockNtfyServer()
+        self.ntfy_thread = threading.Thread(target=self.ntfy_srv.serve_forever, daemon=True)
+        self.ntfy_thread.start()
+
+        self.config: dict[str, Any] = {
+            "socket_path": self.sock_path,
+            "api_token": self.api_token,
+            "arch_pc_mac": self.arch_mac,
+            "arch_pc_broadcast_ip": "192.168.10.255",
+            "arch_pc_wol_port": 9,
+            "arch_pc_tailscale_host": "xkonzi-pc",
+            "health_mirror_path": self.mirror_path,
+            "ntfy_base_url": f"http://127.0.0.1:{self.ntfy_srv.server_address[1]}",
+            "ntfy_topic": "jobs",
+            "ntfy_token": self.ntfy_token,
+            "wol_watch_timeout": 0.4,
+            "wol_wait_timeout": 0.5,
+            "wol_poll_interval": 0.03,
+        }
+        self.api_state = homelab_api.ApiState(self.config)
+        self.server = homelab_api.ThreadingUnixStreamServer(
+            str(self.sock_path),
+            homelab_api.make_handler(self.api_state),
+        )
+        os.chmod(self.sock_path, 0o666)
+        self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.server_thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.ntfy_srv.shutdown()
+        self.ntfy_srv.server_close()
+        self.tmpdir.cleanup()
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        token: str | None = None,
+    ) -> tuple[int, str, str]:
+        conn = _UnixHTTPConnection(self.sock_path)
+        headers: dict[str, str] = {}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        conn.request(method, path, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8")
+        ctype = resp.getheader("Content-Type", "")
+        conn.close()
+        return resp.status, ctype, body
+
+    def _assert_no_secrets(self, text: str) -> None:
+        for secret in (self.arch_mac, self.arch_mac.lower(), self.api_token, self.ntfy_token):
+            self.assertNotIn(secret, text)
+
+    def test_health_and_routing_errors(self) -> None:
+        status, ctype, body = self._request("GET", "/v1/health")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", ctype)
+        self.assertEqual(json.loads(body), {"status": "ok"})
+
+        status_txt, ctype_txt, body_txt = self._request("GET", "/v1/health?format=text")
+        self.assertEqual(status_txt, 200)
+        self.assertIn("text/plain", ctype_txt)
+        self.assertEqual(body_txt.strip(), "homelab-api OK")
+
+        self.assertEqual(self._request("GET", "/v1/unknown")[0], 404)
+        self.assertEqual(self._request("POST", "/v1/health")[0], 405)
+        self.assertEqual(self._request("GET", "/v1/arch-pc/wake")[0], 405)
+
+    def test_protected_endpoints_require_valid_bearer_token(self) -> None:
+        for method, path in (
+            ("GET", "/v1/host/status"),
+            ("GET", "/v1/devices"),
+            ("GET", "/v1/arch-pc/status"),
+            ("POST", "/v1/arch-pc/wake"),
+        ):
+            status_missing, _, _ = self._request(method, path)
+            self.assertEqual(status_missing, 401, f"{method} {path} should fail without token")
+
+            status_wrong, _, _ = self._request(method, path, token="wrong-token")
+            self.assertEqual(status_wrong, 401, f"{method} {path} should fail with bad token")
+
+    def test_host_status_with_and_without_mirror(self) -> None:
+        meminfo = self.tmp_path / "meminfo"
+        meminfo.write_text("MemTotal:        8000000 kB\nMemAvailable:    6500000 kB\n", encoding="utf-8")
+        uptime = self.tmp_path / "uptime"
+        uptime.write_text("90061.5 12345.0\n", encoding="utf-8")
+        ac_uevent = self.tmp_path / "ac_uevent"
+        ac_uevent.write_text("POWER_SUPPLY_ONLINE=1\n", encoding="utf-8")
+        bat_uevent = self.tmp_path / "bat_uevent"
+        bat_uevent.write_text("POWER_SUPPLY_CAPACITY=58\nPOWER_SUPPLY_STATUS=Not charging\n", encoding="utf-8")
+
+        fake_du = type("DU", (), {"total": 1000, "used": 210, "free": 790})()
+        with (
+            mock.patch.object(homelab_api, "MEMINFO_PATH", meminfo),
+            mock.patch.object(homelab_api, "UPTIME_PATH", uptime),
+            mock.patch.object(homelab_api, "AC_PATH", ac_uevent),
+            mock.patch.object(homelab_api, "BAT_PATH", bat_uevent),
+            mock.patch.object(homelab_api.shutil, "disk_usage", return_value=fake_du),
+        ):
+            # Missing mirror file -> safe fallback
+            st_no_mirror, _, body_no_mirror = self._request("GET", "/v1/host/status", token=self.api_token)
+            self.assertEqual(st_no_mirror, 200)
+            data_missing = json.loads(body_no_mirror)
+            self.assertEqual(data_missing["backup_summary"], "brak danych")
+            self.assertEqual(data_missing["hub_mode"], "brak danych")
+            self.assertEqual(data_missing["ups_summary"], "58% (AC)")
+            self.assertEqual(data_missing["uptime_human"], "1d 1h")
+
+            # Present mirror file
+            self.mirror_path.write_text(
+                json.dumps(
+                    {
+                        "backup": {"result": "success", "last_exit_timestamp": "Fri 2026-12-18 03:39:39 CET"},
+                        "antigravity_hub": {"mode": "systemd"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            st_ok, _, body_ok = self._request("GET", "/v1/host/status", token=self.api_token)
+            self.assertEqual(st_ok, 200)
+            data_ok = json.loads(body_ok)
+            self.assertEqual(data_ok["backup_summary"], "OK (03:39)")
+            self.assertEqual(data_ok["hub_mode"], "systemd")
+            self.assertIn("/ 21%", data_ok["disk_summary"])
+
+            st_txt, _, body_txt = self._request("GET", "/v1/host/status?format=text", token=self.api_token)
+            self.assertEqual(st_txt, 200)
+            self.assertIn("OK (03:39)", body_txt)
+            self.assertIn("58% (AC)", body_txt)
+            self._assert_no_secrets(body_ok + body_txt)
+
+    def test_devices_and_arch_pc_status_mapping(self) -> None:
+        ts_payload = {
+            "Self": {"HostName": "g580", "OS": "linux", "Online": True},
+            "Peer": {
+                "p1": {"HostName": "cudy-tr3000", "OS": "linux", "Online": True, "LastSeen": "0001-01-01T00:00:00Z"},
+                "p2": {"HostName": "Galaxy S22+", "OS": "android", "Online": True, "LastSeen": "2026-12-18T06:50:00Z"},
+                "p3": {"HostName": "Tab S10 Lite", "OS": "android", "Online": False, "LastSeen": "2026-12-18T07:00:00Z"},
+                "p4": {"HostName": "xkonzi-pc", "OS": "linux", "Online": False, "LastSeen": "2026-12-17T22:05:59Z"},
+            },
+        }
+        with mock.patch.object(homelab_api, "query_tailscale_status", return_value=ts_payload):
+            st_dev, _, body_dev = self._request("GET", "/v1/devices", token=self.api_token)
+            self.assertEqual(st_dev, 200)
+            data = json.loads(body_dev)
+            self.assertEqual(data["online_count"], 3)
+            self.assertEqual(data["total_count"], 5)
+            self.assertEqual(data["online_summary"], "3/5 online")
+            self.assertEqual(data["g580_status"], "ONLINE")
+            self.assertEqual(data["cudy_status"], "ONLINE")
+            self.assertEqual(data["s22_status"], "ONLINE")
+            self.assertEqual(data["tab_s10_status"], "OFFLINE")
+            self.assertEqual(data["arch_pc_status"], "OFFLINE")
+
+            st_pc, _, body_pc = self._request("GET", "/v1/arch-pc/status", token=self.api_token)
+            self.assertEqual(st_pc, 200)
+            pc_data = json.loads(body_pc)
+            self.assertFalse(pc_data["online"])
+            self.assertEqual(pc_data["status_label"], "OFFLINE")
+            self.assertEqual(pc_data["last_seen"], "2026-12-17 23:05")
+
+            st_txt, _, body_txt = self._request("GET", "/v1/devices?format=text", token=self.api_token)
+            self.assertEqual(st_txt, 200)
+            self.assertIn("Tailscale: 3/5 online", body_txt)
+            self._assert_no_secrets(body_dev + body_pc + body_txt)
+
+    def test_wake_magic_packet_fast_mode_ntfy_and_single_flight(self) -> None:
+        self.api_state.config["wol_watch_timeout"] = 2.0
+        sent_packets: list[tuple[bytes, tuple[str, int]]] = []
+
+        class _FakeSocket:
+            def __enter__(self) -> "_FakeSocket":
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+            def setsockopt(self, level: int, optname: int, value: int) -> None:
+                return None
+
+            def sendto(self, data: bytes, addr: tuple[str, int]) -> int:
+                sent_packets.append((data, addr))
+                return len(data)
+
+        expected_packet = b"\xff" * 6 + bytes.fromhex("AABBCCDDEEFF") * 16
+        self.assertEqual(len(expected_packet), 102)
+
+        poll_calls = 0
+        poll_started = threading.Event()
+        allow_finish = threading.Event()
+
+        def _ts_transition() -> dict[str, Any]:
+            nonlocal poll_calls
+            poll_calls += 1
+            if poll_calls == 1:
+                poll_started.set()
+                allow_finish.wait(timeout=2.0)
+            return {
+                "Self": {"HostName": "g580", "OS": "linux", "Online": True},
+                "Peer": {
+                    "p4": {"HostName": "xkonzi-pc", "OS": "linux", "Online": poll_calls >= 2},
+                },
+            }
+
+        real_socket = socket.socket
+
+        def _socket_factory(family: int = socket.AF_INET, type_: int = socket.SOCK_STREAM, *args: Any, **kwargs: Any) -> Any:
+            if family == socket.AF_INET and type_ == socket.SOCK_DGRAM:
+                return _FakeSocket()
+            return real_socket(family, type_, *args, **kwargs)
+
+        with (
+            mock.patch.object(homelab_api.socket, "socket", side_effect=_socket_factory),
+            mock.patch.object(homelab_api, "query_tailscale_status", side_effect=_ts_transition),
+        ):
+            st1, _, body1 = self._request("POST", "/v1/arch-pc/wake", token=self.api_token)
+            self.assertEqual(st1, 202)
+            self.assertTrue(json.loads(body1)["watching_online"])
+            self.assertTrue(poll_started.wait(timeout=2.0))
+
+            st2, _, body2 = self._request("POST", "/v1/arch-pc/wake", token=self.api_token)
+            self.assertEqual(st2, 202)
+            self.assertFalse(json.loads(body2)["watching_online"])
+
+            allow_finish.set()
+            self.assertTrue(self.ntfy_srv.event.wait(timeout=2.0))
+            time.sleep(0.05)
+
+        self.assertEqual(len(sent_packets), 6)  # 3 packets per POST request
+        for pkt, addr in sent_packets:
+            self.assertEqual(pkt, expected_packet)
+            self.assertEqual(addr, ("192.168.10.255", 9))
+
+        self.assertEqual(len(self.ntfy_srv.requests), 1)
+        ntfy_req = self.ntfy_srv.requests[0]
+        self.assertEqual(ntfy_req["path"], "/jobs")
+        self.assertEqual(ntfy_req["auth"], f"Bearer {self.ntfy_token}")
+        self.assertEqual(ntfy_req["title"], "Arch PC online")
+        self._assert_no_secrets(body1 + body2 + ntfy_req["body"])
+
+    def test_wake_background_timeout_and_sync_wait_mode(self) -> None:
+        class _FakeSocket:
+            def __enter__(self) -> "_FakeSocket":
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+            def setsockopt(self, level: int, optname: int, value: int) -> None:
+                return None
+
+            def sendto(self, data: bytes, addr: tuple[str, int]) -> int:
+                return len(data)
+
+        real_socket = socket.socket
+
+        def _socket_factory(family: int = socket.AF_INET, type_: int = socket.SOCK_STREAM, *args: Any, **kwargs: Any) -> Any:
+            if family == socket.AF_INET and type_ == socket.SOCK_DGRAM:
+                return _FakeSocket()
+            return real_socket(family, type_, *args, **kwargs)
+
+        # Case 1: fast mode times out offline -> sends offline notification
+        offline_ts = {
+            "Self": {"HostName": "g580", "OS": "linux", "Online": True},
+            "Peer": {"p4": {"HostName": "xkonzi-pc", "OS": "linux", "Online": False}},
+        }
+        with (
+            mock.patch.object(homelab_api.socket, "socket", side_effect=_socket_factory),
+            mock.patch.object(homelab_api, "query_tailscale_status", return_value=offline_ts),
+        ):
+            st, _, body = self._request("POST", "/v1/arch-pc/wake?format=text", token=self.api_token)
+            self.assertEqual(st, 202)
+            self.assertEqual(body.strip(), "Wysłano WoL do Arch PC")
+            self.assertTrue(self.ntfy_srv.event.wait(timeout=2.0))
+        self.assertEqual(self.ntfy_srv.requests[0]["title"], "Arch PC offline")
+
+        # Case 2: wait=true transitions offline -> online and returns 200 without sending ntfy
+        self.ntfy_srv.requests.clear()
+        calls = 0
+
+        def _wait_ts() -> dict[str, Any]:
+            nonlocal calls
+            calls += 1
+            return {
+                "Self": {"HostName": "g580", "OS": "linux", "Online": True},
+                "Peer": {"p4": {"HostName": "xkonzi-pc", "OS": "linux", "Online": calls >= 2}},
+            }
+
+        with (
+            mock.patch.object(homelab_api.socket, "socket", side_effect=_socket_factory),
+            mock.patch.object(homelab_api, "query_tailscale_status", side_effect=_wait_ts),
+        ):
+            st_w, _, body_w = self._request("POST", "/v1/arch-pc/wake?wait=true&format=text", token=self.api_token)
+        self.assertEqual(st_w, 200)
+        self.assertIn("Arch PC online", body_w)
+        self.assertEqual(self.ntfy_srv.requests, [])
+        self._assert_no_secrets(body_w)
+
+
+class HomepageTemplateTests(unittest.TestCase):
+    def test_rendered_homepage_yaml_templates_are_valid_and_preserve_env_vars(self) -> None:
+        vars_path = REPO_ROOT / "ansible" / "inventory" / "group_vars" / "all" / "vars.yml"
+        all_vars = yaml.safe_load(vars_path.read_text(encoding="utf-8"))
+        caddy_port = str(all_vars["homelab_api_internal_caddy_port"])
+
+        for name in ("settings.yaml.j2", "widgets.yaml.j2", "services.yaml.j2", "bookmarks.yaml.j2"):
+            raw = (HOMEPAGE_TEMPLATES_DIR / name).read_text(encoding="utf-8")
+            rendered = raw.replace("{{ homelab_api_internal_caddy_port }}", caddy_port)
+            rendered = re.sub(r"\{%\s*if [^%]+%\}\n?", "", rendered)
+            rendered = re.sub(r"\{%\s*endif\s*%\}\n?", "", rendered)
+            rendered = rendered.replace("{% raw %}", "").replace("{% endraw %}", "")
+            parsed = yaml.safe_load(rendered)
+            self.assertIsNotNone(parsed, f"{name} rendered to empty YAML")
+
+            if name == "services.yaml.j2":
+                self.assertIn("{{HOMEPAGE_VAR_API_TOKEN}}", rendered)
+                self.assertIn("{{HOMEPAGE_VAR_VIKUNJA_TOKEN}}", rendered)
+
+
+if __name__ == "__main__":
+    unittest.main()

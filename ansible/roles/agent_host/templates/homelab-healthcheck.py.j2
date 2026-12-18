@@ -23,6 +23,7 @@ CONSERVATION_PATH = Path("{{ power_conservation_mode_path }}")
 KEEP_VERSIONS = {{ agent_host_hub_keep_versions }}
 DETACHED_WARN_HOURS = {{ agent_host_hub_detached_warn_hours }}
 STATE_FILE = Path.home() / ".local" / "state" / "homelab-health" / "latest.json"
+HEALTH_MIRROR_FILE = Path("{{ homelab_api_health_mirror_path }}")
 DAEMON_DIR = Path.home() / ".gemini" / "antigravity" / "daemon"
 HUB_BIN_DIR = Path.home() / ".antigravity-hub-server" / "bin"
 NOTIFY_SCRIPT = Path("{{ ntfy_notify_script_path }}")
@@ -431,11 +432,21 @@ def send_notification(title: str, message: str, priority: str, tags: str) -> Non
 
 
 def write_state_atomic(payload: dict[str, Any]) -> None:
-    """Write healthcheck JSON state atomically."""
+    """Write healthcheck JSON state atomically and mirror to system state dir."""
+    encoded = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = STATE_FILE.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_path.write_text(encoded, encoding="utf-8")
     os.replace(tmp_path, STATE_FILE)
+
+    if HEALTH_MIRROR_FILE.parent.is_dir():
+        try:
+            mirror_tmp = HEALTH_MIRROR_FILE.with_suffix(".json.tmp")
+            mirror_tmp.write_text(encoded, encoding="utf-8")
+            os.chmod(mirror_tmp, 0o640)
+            os.replace(mirror_tmp, HEALTH_MIRROR_FILE)
+        except OSError:
+            pass
 
 
 def main() -> int:

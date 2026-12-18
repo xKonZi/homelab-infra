@@ -1,0 +1,106 @@
+---
+- name: Deploy Homepage dashboard stack (KonZi Pulse)
+  when: homepage_enabled | bool
+  block:
+    - name: Validate Homepage API and Vikunja widget tokens are configured
+      ansible.builtin.assert:
+        that:
+          - homelab_api_token is defined
+          - homelab_api_token is string
+          - homelab_api_token | length >= 16
+          - homelab_api_token != "CHANGE_ME_HOMELAB_API_BEARER_TOKEN_HEX32"
+          - >-
+            (not (homepage_vikunja_widget_enabled | bool))
+            or (
+              homepage_vikunja_api_token is defined
+              and homepage_vikunja_api_token is string
+              and (homepage_vikunja_api_token | length) > 0
+              and homepage_vikunja_api_token != "CHANGE_ME_HOMEPAGE_VIKUNJA_READONLY_TOKEN"
+            )
+        quiet: true
+        fail_msg: >-
+          Homepage tokens are missing or still use placeholder values.
+          Define homelab_api_token and homepage_vikunja_api_token in
+          '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          (or pass --skip-tags homepage).
+      no_log: true
+
+    - name: Check if Homepage compose.yml is already deployed on host
+      ansible.builtin.stat:
+        path: "{{ homepage_stack_dir }}/compose.yml"
+      register: homepage_compose_file_stat
+      check_mode: false
+
+    - name: Check if Caddy compose.yml is deployed on host
+      ansible.builtin.stat:
+        path: "{{ caddy_stack_dir }}/compose.yml"
+      register: homepage_caddy_compose_file_stat
+      check_mode: false
+
+    - name: Ensure base stack and config directories exist for Homepage
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0755"
+      loop:
+        - /srv/stacks
+        - "{{ homepage_stack_dir }}"
+        - "{{ homepage_stack_dir }}/config"
+
+    - name: Deploy Homepage Docker Compose manifest
+      ansible.builtin.copy:
+        src: "{{ homepage_local_stack_dir }}/compose.yml"
+        dest: "{{ homepage_stack_dir }}/compose.yml"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+
+    - name: Render Homepage environment file with API tokens
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ homepage_stack_dir }}/.env"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0600"
+      no_log: true
+      notify: Recreate homepage container
+
+    - name: Render Homepage declarative configuration files
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ homepage_stack_dir }}/config/{{ item.dest }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop:
+        - src: settings.yaml.j2
+          dest: settings.yaml
+        - src: widgets.yaml.j2
+          dest: widgets.yaml
+        - src: services.yaml.j2
+          dest: services.yaml
+        - src: bookmarks.yaml.j2
+          dest: bookmarks.yaml
+        - src: custom.css.j2
+          dest: custom.css
+        - src: custom.js.j2
+          dest: custom.js
+
+    - name: Start Homepage dashboard stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ homepage_stack_dir }}"
+        pull: missing
+        state: present
+      when: not ansible_check_mode or homepage_compose_file_stat.stat.exists
+
+    - name: Deploy Caddy reverse proxy snippet for Homepage
+      ansible.builtin.copy:
+        src: "{{ homepage_caddy_snippet_src }}"
+        dest: "{{ homepage_caddy_snippet_dest }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      when: caddy_enabled | bool
+      notify: Reload Caddy for homepage

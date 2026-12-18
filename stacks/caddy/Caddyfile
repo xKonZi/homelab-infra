@@ -15,3 +15,8 @@
 		abort
 	}
 }
+
+# Internal-only API bridge for containers on the Docker 'proxy' network (not published on host)
+http://:8081 {
+	reverse_proxy unix//run/homelab-api/api.sock
+}
