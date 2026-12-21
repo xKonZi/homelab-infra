@@ -222,6 +222,72 @@
         - agent_host_automations_enabled | bool
         - agent_host_hub_auto_reclaim_enabled | bool
 
+    - name: Check if Antigravity CLI (agy) binary is installed
+      ansible.builtin.stat:
+        path: "{{ agent_host_agy_cli_bin_path }}"
+      register: agent_host_agy_cli_stat
+      check_mode: false
+      when: agent_host_agy_cli_enabled | bool
+
+    - name: Ensure cache directory exists for Antigravity CLI installer
+      ansible.builtin.file:
+        path: "/home/{{ admin_user }}/.cache"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0700"
+      when:
+        - agent_host_agy_cli_enabled | bool
+        - not agent_host_agy_cli_stat.stat.exists
+
+    - name: Download official Antigravity CLI installer script
+      ansible.builtin.get_url:
+        url: "{{ agent_host_agy_cli_install_url }}"
+        dest: "/home/{{ admin_user }}/.cache/antigravity-cli-install.sh"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0700"
+        force: true
+      when:
+        - agent_host_agy_cli_enabled | bool
+        - not agent_host_agy_cli_stat.stat.exists
+
+    - name: Install Antigravity CLI (agy) binary into local bin
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - "/home/{{ admin_user }}/.cache/antigravity-cli-install.sh"
+          - --dir
+          - "/home/{{ admin_user }}/.local/bin"
+        creates: "{{ agent_host_agy_cli_bin_path }}"
+      become: false
+      when:
+        - agent_host_agy_cli_enabled | bool
+        - not agent_host_agy_cli_stat.stat.exists
+
+    - name: Remove temporary Antigravity CLI installer script
+      ansible.builtin.file:
+        path: "/home/{{ admin_user }}/.cache/antigravity-cli-install.sh"
+        state: absent
+      when:
+        - agent_host_agy_cli_enabled | bool
+        - not agent_host_agy_cli_stat.stat.exists
+
+    - name: Deploy konzi-token-telemetry user systemd unit and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/home/{{ admin_user }}/.config/systemd/user/{{ item }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop:
+        - konzi-token-telemetry.service
+        - konzi-token-telemetry.timer
+      notify: Reload user systemd daemon
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_token_telemetry_enabled | bool
+
     - name: Enable and start homelab-healthcheck user timer
       ansible.builtin.systemd_service:
         name: homelab-healthcheck.timer
@@ -314,3 +380,28 @@
         - agent_host_automations_enabled | bool
         - agent_host_hub_auto_reclaim_enabled | bool
         - not ansible_check_mode or agent_host_hub_auto_reclaim_timer_stat.stat.exists
+
+    - name: Check if konzi-token-telemetry user timer unit exists on host
+      ansible.builtin.stat:
+        path: "/home/{{ admin_user }}/.config/systemd/user/konzi-token-telemetry.timer"
+      register: agent_host_token_telemetry_timer_stat
+      check_mode: false
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_token_telemetry_enabled | bool
+
+    - name: Enable and start konzi-token-telemetry user timer
+      ansible.builtin.systemd_service:
+        name: konzi-token-telemetry.timer
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: started
+      become: false
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ ansible_facts['getent_passwd'][admin_user][1] }}/bus"
+      when:
+        - agent_host_automations_enabled | bool
+        - agent_host_token_telemetry_enabled | bool
+        - not ansible_check_mode or agent_host_token_telemetry_timer_stat.stat.exists

@@ -10,6 +10,8 @@ Instrukcja wdrożenia i weryfikacji **Etapu 0** na **Lenovo G580** (`g580`) — 
 - **Wewnętrzny most Caddy (`http://caddy:8081`):** dostępny wyłącznie wewnątrz zamkniętej sieci Docker `proxy` (bez publikacji portu na hoście), dzięki czemu kontener **Homepage** odpytuje `homelab-api` z pominięciem pętli TLS i bez dziur w zaporze UFW.
 - **`homepage`** (`pulse.home.konzi.dev`): kontener `ghcr.io/gethomepage/homepage:v2.10.0` (`user: 1000:1000`, `read_only: true`, `cap_drop: ALL`, `mem_limit: 256m`, **bez** `docker.sock`), konfiguracja YAML montowana wyłącznie do odczytu (`./config:/app/config:ro`).
 - **Lustro healthchecka (`/var/lib/homelab-health/latest.json`):** `homelab-healthcheck` zapisuje atomową kopię raportu (prawa `0640`, bez sekretów), dzięki czemu `homelab-api` pokazuje wynik ostatniego backupu `Restic` i tryb `antigravity-hub.service` bez dostępu do `/home/konzi`.
+- **Lustro telemetrii tokenów (`/var/lib/homelab-health/tokens.json`):** hook `Stop` (`token_mirror.py` z `konzi-core`) oraz cykliczny timer `konzi-token-telemetry.timer` (co `615s`, `--with-quota`) zapisują atomową kopię metryk (prawa `0640 konzi:homelab-api`). Endpoint `GET /v1/tokens` (chroniony Bearer tokenem, bez zmian w `ProtectHome=true`) zwraca wyłącznie spłaszczone podsumowania `5h`/`24h`/`7d` i `quota` — **nie ujawnia** `windows.*.top_conversations` ani fragmentów promptów użytkownika.
+- **Antigravity CLI (`agy`):** instalowane deklaratywnie przez rolę `agent_host` do `~/.local/bin/agy` z oficjalnego instalatora (`https://antigravity.google/cli/install.sh`) wyłącznie gdy plik nie istnieje, aby timer odświeżał `quota` przez `agy usage --json`.
 
 ---
 
@@ -51,8 +53,16 @@ Przed wdrożeniem z **Arch PC** dopisz 3 sekrety do `~/ops/secops/homelab/g580.s
    curl -s -o /dev/null -w "%{http_code}\n" https://api.home.konzi.dev/v1/host/status   # oczekiwane: 401
    curl -fsS -H "Authorization: Bearer <HOMELAB_API_TOKEN>" https://api.home.konzi.dev/v1/devices | python3 -m json.tool
    curl -fsS -H "Authorization: Bearer <HOMELAB_API_TOKEN>" "https://api.home.konzi.dev/v1/host/status?format=text"
+   curl -s -o /dev/null -w "%{http_code}\n" https://api.home.konzi.dev/v1/tokens        # oczekiwane: 401
+   curl -fsS -H "Authorization: Bearer <HOMELAB_API_TOKEN>" https://api.home.konzi.dev/v1/tokens | python3 -m json.tool
+   curl -fsS -H "Authorization: Bearer <HOMELAB_API_TOKEN>" "https://api.home.konzi.dev/v1/tokens?format=text"
    ```
-2. **Test wizualnego dashboardu:** otwórz `https://pulse.home.konzi.dev` na **Galaxy Tab S10 Lite (DeX)** i **Arch PC** — sprawdź kontrolkę **Arch PC**, dane **g580**, licznik urządzeń **Tailscale**, kontrolki dostępności usług oraz natywny widget **Vikunji**.
+   Po pierwszym wdrożeniu `agy` CLI sprawdź logowanie i odczyt quoty na `g580`:
+   ```bash
+   ssh g580 '~/.local/bin/agy login --status || ~/.local/bin/agy login --no-browser'
+   ssh g580 '~/.local/bin/agy usage --json && systemctl --user status konzi-token-telemetry.timer --no-pager'
+   ```
+2. **Test wizualnego dashboardu:** otwórz `https://pulse.home.konzi.dev` na **Galaxy Tab S10 Lite (DeX)** i **Arch PC** — sprawdź kontrolkę **Arch PC**, dane **g580**, licznik urządzeń **Tailscale**, kartę **Antigravity** (grupa **AI**: `5h`, `24h`, `Cache 7d`, `Quota`), kontrolki dostępności usług oraz natywny widget **Vikunji**.
 3. **Test wybudzania WoL (ze stanu `poweroff` na Arch PC):**
    ```bash
    curl -fsS -X POST -H "Authorization: Bearer <HOMELAB_API_TOKEN>" "https://api.home.konzi.dev/v1/arch-pc/wake?format=text"

@@ -125,6 +125,12 @@ agent_host_reflect_collect_script: "/home/{{ admin_user }}/konzi-core/scripts/re
 agent_host_reflect_remind_enabled: true
 agent_host_reflect_remind_schedule: "*-*-* 20:00:00"
 agent_host_reflect_worklog_dir: "/home/{{ admin_user }}/konzi-core/05-worklog"
+agent_host_agy_cli_enabled: true
+agent_host_agy_cli_install_url: "https://antigravity.google/cli/install.sh"
+agent_host_agy_cli_bin_path: "/home/{{ admin_user }}/.local/bin/agy"
+agent_host_token_telemetry_enabled: true
+agent_host_token_telemetry_interval: "615s"
+agent_host_token_telemetry_script: "/home/{{ admin_user }}/konzi-core/scripts/token_stats.py"
 
 # Battery UPS & power management (Lenovo G580)
 power_enabled: true
@@ -235,6 +241,7 @@ homelab_api_runtime_dir: /run/homelab-api
 homelab_api_socket_path: /run/homelab-api/api.sock
 homelab_api_health_mirror_dir: /var/lib/homelab-health
 homelab_api_health_mirror_path: /var/lib/homelab-health/latest.json
+homelab_api_tokens_mirror_path: /var/lib/homelab-health/tokens.json
 homelab_api_arch_pc_broadcast_ip: "192.168.10.255"
 homelab_api_arch_pc_wol_port: 9
 homelab_api_arch_pc_tailscale_host: "xkonzi-pc"

@@ -80,6 +80,31 @@
               label: Arch PC
               format: text
 
+- AI:
+    - Antigravity:
+        icon: google-gemini.png
+        href: https://antigravity.google.com
+        widget:
+          type: customapi
+          url: http://caddy:{{ homelab_api_internal_caddy_port }}/v1/tokens
+          method: GET
+          headers:
+            Authorization: "Bearer {% raw %}{{HOMEPAGE_VAR_API_TOKEN}}{% endraw %}"
+          refreshInterval: 60000
+          mappings:
+            - field: compact_5h
+              label: 5h (in/out)
+              format: text
+            - field: compact_24h
+              label: 24h (in/out)
+              format: text
+            - field: cache_hit_label_7d
+              label: Cache 7d
+              format: text
+            - field: quota_summary
+              label: Quota
+              format: text
+
 - Usługi:
     - Vikunja:
         icon: vikunja.png

@@ -84,6 +84,7 @@ class HomelabApiTests(unittest.TestCase):
         self.tmp_path = Path(self.tmpdir.name)
         self.sock_path = self.tmp_path / "api.sock"
         self.mirror_path = self.tmp_path / "latest.json"
+        self.tokens_mirror_path = self.tmp_path / "tokens.json"
         self.api_token = "test-bearer-token-0123456789abcdef"
         self.ntfy_token = "tk_testntfytoken0123456789abcdefg"
         self.arch_mac = "AA:BB:CC:DD:EE:FF"
@@ -100,6 +101,7 @@ class HomelabApiTests(unittest.TestCase):
             "arch_pc_wol_port": 9,
             "arch_pc_tailscale_host": "xkonzi-pc",
             "health_mirror_path": self.mirror_path,
+            "tokens_mirror_path": self.tokens_mirror_path,
             "ntfy_base_url": f"http://127.0.0.1:{self.ntfy_srv.server_address[1]}",
             "ntfy_topic": "jobs",
             "ntfy_token": self.ntfy_token,
@@ -158,11 +160,13 @@ class HomelabApiTests(unittest.TestCase):
 
         self.assertEqual(self._request("GET", "/v1/unknown")[0], 404)
         self.assertEqual(self._request("POST", "/v1/health")[0], 405)
+        self.assertEqual(self._request("POST", "/v1/tokens")[0], 405)
         self.assertEqual(self._request("GET", "/v1/arch-pc/wake")[0], 405)
 
     def test_protected_endpoints_require_valid_bearer_token(self) -> None:
         for method, path in (
             ("GET", "/v1/host/status"),
+            ("GET", "/v1/tokens"),
             ("GET", "/v1/devices"),
             ("GET", "/v1/arch-pc/status"),
             ("POST", "/v1/arch-pc/wake"),
@@ -222,6 +226,97 @@ class HomelabApiTests(unittest.TestCase):
             self.assertIn("OK (03:39)", body_txt)
             self.assertIn("58% (AC)", body_txt)
             self._assert_no_secrets(body_ok + body_txt)
+
+    def test_tokens_endpoint_with_and_without_mirror(self) -> None:
+        # Missing mirror file -> safe 200 fallback
+        st_missing, _, body_missing = self._request("GET", "/v1/tokens", token=self.api_token)
+        self.assertEqual(st_missing, 200)
+        data_missing = json.loads(body_missing)
+        self.assertEqual(data_missing["status"], "no_data")
+        self.assertFalse(data_missing["available"])
+        self.assertEqual(data_missing["compact_5h"], "brak danych")
+        self.assertEqual(data_missing["quota_summary"], "brak danych")
+
+        st_missing_txt, _, body_missing_txt = self._request("GET", "/v1/tokens?format=text", token=self.api_token)
+        self.assertEqual(st_missing_txt, 200)
+        self.assertEqual(body_missing_txt.strip(), "Antigravity Tokeny: brak danych")
+
+        # Corrupted JSON -> safe fallback
+        self.tokens_mirror_path.write_text("{not-json", encoding="utf-8")
+        st_bad, _, body_bad = self._request("GET", "/v1/tokens", token=self.api_token)
+        self.assertEqual(st_bad, 200)
+        self.assertFalse(json.loads(body_bad)["available"])
+
+        # Valid mirror JSON including private prompt snippet that must NOT be exposed
+        mirror_payload = {
+            "schema_version": 1,
+            "generated_at": "2026-12-21T18:28:32+01:00",
+            "transcripts_scanned": 120,
+            "summary": {
+                "steps_5h": 50,
+                "uncached_in_5h": 1170397,
+                "cache_read_5h": 5572785,
+                "output_5h": 83235,
+                "cache_hit_pct_5h": 82.6,
+                "summary_5h": "in 1.2M | out 83k | cache 82.6%",
+                "steps_24h": 225,
+                "uncached_in_24h": 6490261,
+                "cache_read_24h": 24399630,
+                "output_24h": 422496,
+                "cache_hit_pct_24h": 79.0,
+                "summary_24h": "in 6.5M | out 422k | cache 79.0%",
+                "steps_7d": 1218,
+                "uncached_in_7d": 22174145,
+                "cache_read_7d": 149779062,
+                "output_7d": 1901746,
+                "cache_hit_pct_7d": 87.1,
+                "cold_handoffs_7d": 35,
+                "compactions_7d": 0,
+                "cold_cache_5m_7d": 88,
+                "summary_7d": "in 22.2M | out 1.9M | cache 87.1%",
+                "quota_summary": "5h: 72% | 7d: 84%",
+            },
+            "quota": {
+                "available": True,
+                "fetched_at": "2026-12-21T18:20:00+01:00",
+                "summary": "5h: 72% | 7d: 84%",
+                "raw": {"fiveHour": {"remainingPercent": 72}},
+            },
+            "windows": {
+                "7d": {
+                    "top_conversations": [
+                        {"conv_id": "abc12345", "label": "TOP_SECRET_PROMPT_LABEL"},
+                    ]
+                }
+            },
+        }
+        self.tokens_mirror_path.write_text(json.dumps(mirror_payload), encoding="utf-8")
+
+        st_ok, _, body_ok = self._request("GET", "/v1/tokens", token=self.api_token)
+        self.assertEqual(st_ok, 200)
+        self.assertNotIn("TOP_SECRET_PROMPT_LABEL", body_ok)
+        self.assertNotIn("top_conversations", body_ok)
+        self.assertNotIn("windows", body_ok)
+        data_ok = json.loads(body_ok)
+        self.assertEqual(data_ok["status"], "ok")
+        self.assertTrue(data_ok["available"])
+        self.assertEqual(data_ok["transcripts_scanned"], 120)
+        self.assertEqual(data_ok["compact_5h"], "1.2M / 83k")
+        self.assertEqual(data_ok["compact_24h"], "6.5M / 422k")
+        self.assertEqual(data_ok["compact_7d"], "22.2M / 1.9M")
+        self.assertEqual(data_ok["cache_hit_label_7d"], "87.1%")
+        self.assertEqual(data_ok["quota_summary"], "5h: 72% | 7d: 84%")
+        self.assertTrue(data_ok["quota_available"])
+        self.assertNotEqual(data_ok["updated_human"], "brak danych")
+        self.assertIsInstance(data_ok["age_seconds"], int)
+
+        st_txt, _, body_txt = self._request("GET", "/v1/tokens?format=text", token=self.api_token)
+        self.assertEqual(st_txt, 200)
+        self.assertIn("Antigravity (", body_txt)
+        self.assertIn("5h: in 1.2M | out 83k | cache 82.6%", body_txt)
+        self.assertIn("Quota: 5h: 72% | 7d: 84%", body_txt)
+        self.assertNotIn("TOP_SECRET_PROMPT_LABEL", body_txt)
+        self._assert_no_secrets(body_ok + body_txt)
 
     def test_devices_and_arch_pc_status_mapping(self) -> None:
         ts_payload = {
@@ -410,6 +505,12 @@ class HomepageTemplateTests(unittest.TestCase):
                 self.assertIn("{{HOMEPAGE_VAR_API_TOKEN}}", rendered)
                 self.assertIn("{{HOMEPAGE_VAR_VIKUNJA_TOKEN}}", rendered)
                 self.assertIn("enableTaskList: false", rendered)
+                self.assertIn("/v1/tokens", rendered)
+                for field in ("compact_5h", "compact_24h", "cache_hit_label_7d", "quota_summary"):
+                    self.assertIn(f"field: {field}", rendered)
+
+            if name == "settings.yaml.j2":
+                self.assertIn("AI", parsed["layout"])
 
             if name == "widgets.yaml.j2":
                 self.assertIn("openmeteo", rendered)
@@ -418,6 +519,22 @@ class HomepageTemplateTests(unittest.TestCase):
         wallpaper_path = REPO_ROOT / "ansible" / "roles" / "homepage" / "files" / "wallpaper.jpg"
         self.assertTrue(wallpaper_path.is_file(), "Missing Homepage wallpaper.jpg")
         self.assertGreater(wallpaper_path.stat().st_size, 0, "Homepage wallpaper.jpg is empty")
+
+    def test_token_telemetry_units_and_modified_ansible_yaml(self) -> None:
+        templates_dir = REPO_ROOT / "ansible" / "roles" / "agent_host" / "templates"
+        service_tmpl = (templates_dir / "konzi-token-telemetry.service.j2").read_text(encoding="utf-8")
+        timer_tmpl = (templates_dir / "konzi-token-telemetry.timer.j2").read_text(encoding="utf-8")
+        self.assertIn("--with-quota --write-mirror", service_tmpl)
+        self.assertIn("{{ homelab_api_tokens_mirror_path }}", service_tmpl)
+        self.assertIn("OnUnitActiveSec={{ agent_host_token_telemetry_interval }}", timer_tmpl)
+        self.assertIn("Persistent=false", timer_tmpl)
+
+        for rel_path in (
+            "ansible/inventory/group_vars/all/vars.yml",
+            "ansible/roles/agent_host/tasks/main.yml",
+        ):
+            data = yaml.safe_load((REPO_ROOT / rel_path).read_text(encoding="utf-8"))
+            self.assertIsNotNone(data, f"Failed to parse YAML: {rel_path}")
 
     def test_all_required_readonly_skeleton_templates_exist(self) -> None:
         required_templates = (

@@ -176,6 +176,183 @@ def read_health_mirror(mirror_path: Path | None) -> dict[str, Any]:
     }
 
 
+def format_compact_tokens(value: int | float) -> str:
+    """Format token count concisely (e.g. 12.1M, 315k, 850)."""
+    n = int(round(value))
+    if abs(n) >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if abs(n) >= 1_000:
+        return f"{n / 1_000:.0f}k" if abs(n) >= 10_000 else f"{n / 1_000:.1f}k"
+    return str(n)
+
+
+def format_tokens_updated(raw_ts: Any) -> tuple[str, int | None]:
+    """Format token mirror generated_at timestamp in Warsaw time and compute age."""
+    if not isinstance(raw_ts, str) or not raw_ts.strip():
+        return "brak danych", None
+    text = raw_ts.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(text)
+    except ValueError:
+        return "brak danych", None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    now_warsaw = dt.datetime.now(WARSAW_TZ)
+    parsed_warsaw = parsed.astimezone(WARSAW_TZ)
+    label = (
+        parsed_warsaw.strftime("%H:%M")
+        if parsed_warsaw.date() == now_warsaw.date()
+        else parsed_warsaw.strftime("%Y-%m-%d %H:%M")
+    )
+    age_seconds = max(0, int(now_warsaw.timestamp() - parsed.timestamp()))
+    return label, age_seconds
+
+
+def _empty_tokens_payload() -> dict[str, Any]:
+    """Return a safe fallback payload when the token mirror is missing or invalid."""
+    return {
+        "status": "no_data",
+        "available": False,
+        "schema_version": 1,
+        "generated_at": None,
+        "updated_human": "brak danych",
+        "age_seconds": None,
+        "transcripts_scanned": 0,
+        "steps_5h": 0,
+        "uncached_in_5h": 0,
+        "cache_read_5h": 0,
+        "output_5h": 0,
+        "cache_hit_pct_5h": 0.0,
+        "cache_hit_label_5h": "brak danych",
+        "compact_5h": "brak danych",
+        "summary_5h": "brak danych",
+        "steps_24h": 0,
+        "uncached_in_24h": 0,
+        "cache_read_24h": 0,
+        "output_24h": 0,
+        "cache_hit_pct_24h": 0.0,
+        "cache_hit_label_24h": "brak danych",
+        "compact_24h": "brak danych",
+        "summary_24h": "brak danych",
+        "steps_7d": 0,
+        "uncached_in_7d": 0,
+        "cache_read_7d": 0,
+        "output_7d": 0,
+        "cache_hit_pct_7d": 0.0,
+        "cache_hit_label_7d": "brak danych",
+        "compact_7d": "brak danych",
+        "summary_7d": "brak danych",
+        "cold_handoffs_7d": 0,
+        "compactions_7d": 0,
+        "cold_cache_5m_7d": 0,
+        "quota_available": False,
+        "quota_fetched_at": None,
+        "quota_summary": "brak danych",
+        "quota": {
+            "available": False,
+            "fetched_at": None,
+            "summary": "brak danych",
+        },
+        "summary": {},
+    }
+
+
+def collect_tokens_payload(tokens_mirror_path: Path | None) -> dict[str, Any]:
+    """Read sanitized Antigravity token summary and quota from mirrored JSON."""
+    if tokens_mirror_path is None or not tokens_mirror_path.is_file():
+        return _empty_tokens_payload()
+    try:
+        data = json.loads(tokens_mirror_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _empty_tokens_payload()
+    if not isinstance(data, dict):
+        return _empty_tokens_payload()
+
+    raw_summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+    raw_quota = data.get("quota") if isinstance(data.get("quota"), dict) else {}
+
+    generated_at = data.get("generated_at") if isinstance(data.get("generated_at"), str) else None
+    updated_human, age_seconds = format_tokens_updated(generated_at)
+
+    def _int_field(source: dict[str, Any], key: str) -> int:
+        val = source.get(key)
+        return int(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else 0
+
+    def _float_field(source: dict[str, Any], key: str) -> float:
+        val = source.get(key)
+        return round(float(val), 1) if isinstance(val, (int, float)) and not isinstance(val, bool) else 0.0
+
+    payload: dict[str, Any] = {
+        "status": "ok",
+        "available": True,
+        "schema_version": _int_field(data, "schema_version") or 1,
+        "generated_at": generated_at,
+        "updated_human": updated_human,
+        "age_seconds": age_seconds,
+        "transcripts_scanned": _int_field(data, "transcripts_scanned"),
+    }
+
+    sanitized_summary: dict[str, Any] = {}
+    for win in ("5h", "24h", "7d"):
+        steps = _int_field(raw_summary, f"steps_{win}")
+        uncached_in = _int_field(raw_summary, f"uncached_in_{win}")
+        cache_read = _int_field(raw_summary, f"cache_read_{win}")
+        output = _int_field(raw_summary, f"output_{win}")
+        cache_hit_pct = _float_field(raw_summary, f"cache_hit_pct_{win}")
+        cache_hit_label = f"{cache_hit_pct:.1f}%"
+        compact = f"{format_compact_tokens(uncached_in)} / {format_compact_tokens(output)}"
+        win_summary = str(raw_summary.get(f"summary_{win}") or "").strip() or (
+            f"in {format_compact_tokens(uncached_in)} | "
+            f"out {format_compact_tokens(output)} | "
+            f"cache {cache_hit_pct:.1f}%"
+        )
+
+        payload[f"steps_{win}"] = steps
+        payload[f"uncached_in_{win}"] = uncached_in
+        payload[f"cache_read_{win}"] = cache_read
+        payload[f"output_{win}"] = output
+        payload[f"cache_hit_pct_{win}"] = cache_hit_pct
+        payload[f"cache_hit_label_{win}"] = cache_hit_label
+        payload[f"compact_{win}"] = compact
+        payload[f"summary_{win}"] = win_summary
+
+        sanitized_summary[f"steps_{win}"] = steps
+        sanitized_summary[f"uncached_in_{win}"] = uncached_in
+        sanitized_summary[f"cache_read_{win}"] = cache_read
+        sanitized_summary[f"output_{win}"] = output
+        sanitized_summary[f"cache_hit_pct_{win}"] = cache_hit_pct
+        sanitized_summary[f"summary_{win}"] = win_summary
+
+    cold_handoffs_7d = _int_field(raw_summary, "cold_handoffs_7d")
+    compactions_7d = _int_field(raw_summary, "compactions_7d")
+    cold_cache_5m_7d = _int_field(raw_summary, "cold_cache_5m_7d")
+    payload["cold_handoffs_7d"] = cold_handoffs_7d
+    payload["compactions_7d"] = compactions_7d
+    payload["cold_cache_5m_7d"] = cold_cache_5m_7d
+    sanitized_summary["cold_handoffs_7d"] = cold_handoffs_7d
+    sanitized_summary["compactions_7d"] = compactions_7d
+    sanitized_summary["cold_cache_5m_7d"] = cold_cache_5m_7d
+
+    quota_available = bool(raw_quota.get("available"))
+    quota_fetched_at = raw_quota.get("fetched_at") if isinstance(raw_quota.get("fetched_at"), str) else None
+    quota_summary = str(raw_quota.get("summary") or raw_summary.get("quota_summary") or "").strip() or "brak danych"
+
+    payload["quota_available"] = quota_available
+    payload["quota_fetched_at"] = quota_fetched_at
+    payload["quota_summary"] = quota_summary
+    sanitized_summary["quota_summary"] = quota_summary
+
+    payload["quota"] = {
+        "available": quota_available,
+        "fetched_at": quota_fetched_at,
+        "summary": quota_summary,
+    }
+    payload["summary"] = sanitized_summary
+    return payload
+
+
 def collect_host_status(mirror_path: Path | None) -> dict[str, Any]:
     """Collect live g580 host metrics plus mirrored healthcheck summaries."""
     mem = read_meminfo()
@@ -444,6 +621,16 @@ def format_text_response(path: str, payload: dict[str, Any]) -> str:
             f"Backup: {payload['backup_summary']} | "
             f"Hub: {payload['hub_mode']}"
         )
+    if path == "/v1/tokens":
+        if not payload.get("available"):
+            return "Antigravity Tokeny: brak danych"
+        return (
+            f"Antigravity ({payload.get('updated_human', 'brak danych')}) | "
+            f"5h: {payload.get('summary_5h', 'brak danych')} | "
+            f"24h: {payload.get('summary_24h', 'brak danych')} | "
+            f"7d: {payload.get('summary_7d', 'brak danych')} | "
+            f"Quota: {payload.get('quota_summary', 'brak danych')}"
+        )
     if path == "/v1/devices":
         lines = [f"Tailscale: {payload['online_summary']}"]
         for dev in payload.get("devices", []):
@@ -509,6 +696,7 @@ def make_handler(api_state: ApiState) -> type[http.server.BaseHTTPRequestHandler
             known_routes = {
                 "/v1/health": "GET",
                 "/v1/host/status": "GET",
+                "/v1/tokens": "GET",
                 "/v1/devices": "GET",
                 "/v1/arch-pc/status": "GET",
                 "/v1/arch-pc/wake": "POST",
@@ -531,6 +719,11 @@ def make_handler(api_state: ApiState) -> type[http.server.BaseHTTPRequestHandler
             try:
                 if route == "/v1/host/status":
                     payload = collect_host_status(api_state.config["health_mirror_path"])
+                    self._send_response(200, payload, as_text=as_text, route_path=route)
+                    return
+
+                if route == "/v1/tokens":
+                    payload = collect_tokens_payload(api_state.config.get("tokens_mirror_path"))
                     self._send_response(200, payload, as_text=as_text, route_path=route)
                     return
 
@@ -607,6 +800,7 @@ def load_config_from_env() -> dict[str, Any]:
         raise ValueError("ARCH_PC_MAC must be a valid MAC address")
 
     mirror_raw = os.environ.get("HEALTH_MIRROR_PATH", "").strip()
+    tokens_mirror_raw = os.environ.get("TOKENS_MIRROR_PATH", "/var/lib/homelab-health/tokens.json").strip()
     return {
         "socket_path": Path(os.environ.get("HOMELAB_API_SOCKET_PATH", "/run/homelab-api/api.sock")),
         "api_token": api_token,
@@ -615,6 +809,7 @@ def load_config_from_env() -> dict[str, Any]:
         "arch_pc_wol_port": int(os.environ.get("ARCH_PC_WOL_PORT", "9")),
         "arch_pc_tailscale_host": os.environ.get("ARCH_PC_TAILSCALE_HOST", "xkonzi-pc").strip(),
         "health_mirror_path": Path(mirror_raw) if mirror_raw else None,
+        "tokens_mirror_path": Path(tokens_mirror_raw) if tokens_mirror_raw else None,
         "ntfy_base_url": os.environ.get("NTFY_BASE_URL", "").strip(),
         "ntfy_topic": os.environ.get("NTFY_TOPIC", "jobs").strip(),
         "ntfy_token": os.environ.get("NTFY_TOKEN", "").strip(),

@@ -1,0 +1,12 @@
+# Managed by Ansible
+[Unit]
+Description=Refresh Antigravity Token Telemetry and Quota Every ~10 Minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ agent_host_token_telemetry_interval }}
+AccuracySec=15s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
