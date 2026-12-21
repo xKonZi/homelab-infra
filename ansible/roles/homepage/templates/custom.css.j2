@@ -198,6 +198,13 @@ html.dark #footer #style svg:hover {
   color: var(--lt-primary) !important;
 }
 
+/* Keep dark-silhouette icons legible on dark pine cards */
+html.dark .service-icon[aria-label="tailscale.png"] img,
+html.dark .bookmark[data-name="Tailscale Admin"] img,
+html.dark .bookmark[data-name="GitHub"] img {
+  filter: invert(0.88) brightness(1.05);
+}
+
 /* ==========================================================================
    Day Mode — Green Firewatch (morning mist veil + frosted daylight glass)
    ========================================================================== */

@@ -105,6 +105,7 @@
       loop:
         - wallpaper.jpg
         - lookout-twilight.svg
+      notify: Recreate homepage container
 
     - name: Start Homepage dashboard stack
       community.docker.docker_compose_v2:

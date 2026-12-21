@@ -591,6 +591,7 @@ class HomepageTemplateTests(unittest.TestCase):
             "backdrop-filter: none !important",
             "html.light #background",
             "/images/wallpaper.jpg",
+            'html.dark .service-icon[aria-label="tailscale.png"] img',
         ):
             self.assertIn(token, css_text)
 
@@ -604,6 +605,7 @@ class HomepageTemplateTests(unittest.TestCase):
             if task.get("name") == "Deploy Homepage background wallpapers"
         )
         self.assertEqual(wallpaper_task["loop"], ["wallpaper.jpg", "lookout-twilight.svg"])
+        self.assertEqual(wallpaper_task["notify"], "Recreate homepage container")
 
     def test_token_telemetry_units_and_modified_ansible_yaml(self) -> None:
         templates_dir = REPO_ROOT / "ansible" / "roles" / "agent_host" / "templates"
