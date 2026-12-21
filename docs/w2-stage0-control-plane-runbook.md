@@ -62,6 +62,7 @@ Przed wdrożeniem z **Arch PC** dopisz 3 sekrety do `~/ops/secops/homelab/g580.s
    ssh g580 '~/.local/bin/agy login --status || ~/.local/bin/agy login --no-browser'
    ssh g580 '~/.local/bin/agy usage --json && systemctl --user status konzi-token-telemetry.timer --no-pager'
    ```
+   - *Uwaga dla bezgłowego Ubuntu Server (`agy 1.6.1` bez usługi `org.freedesktop.secrets`):* po jednorazowym `agy login --no-browser` CLI zapisuje token do `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`, natomiast `agy login --status` i `agy usage --json` odczytują `~/.gemini/antigravity-cli/antigravity-oauth-token`. Utwórz jednorazowo symlink wewnątrz katalogu CLI: `ln -s antigravity-oauth-token-unified ~/.gemini/antigravity-cli/antigravity-oauth-token`.
 2. **Test wizualnego dashboardu:** otwórz `https://pulse.home.konzi.dev` na **Galaxy Tab S10 Lite (DeX)** i **Arch PC** — sprawdź kontrolkę **Arch PC**, dane **g580**, licznik urządzeń **Tailscale**, kartę **Antigravity** (grupa **AI**: `5h`, `24h`, `Cache 7d`, `Quota`), kontrolki dostępności usług oraz natywny widget **Vikunji**.
 3. **Test wybudzania WoL (ze stanu `poweroff` na Arch PC):**
    ```bash

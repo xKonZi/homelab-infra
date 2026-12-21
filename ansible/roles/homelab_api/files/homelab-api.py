@@ -249,13 +249,104 @@ def _empty_tokens_payload() -> dict[str, Any]:
         "cold_cache_5m_7d": 0,
         "quota_available": False,
         "quota_fetched_at": None,
+        "quota_gemini_5h_pct": None,
+        "quota_gemini_7d_pct": None,
+        "quota_3p_5h_pct": None,
+        "quota_3p_7d_pct": None,
         "quota_summary": "brak danych",
+        "quota_3p_summary": "brak danych",
         "quota": {
             "available": False,
             "fetched_at": None,
             "summary": "brak danych",
+            "gemini_5h_pct": None,
+            "gemini_7d_pct": None,
+            "3p_5h_pct": None,
+            "3p_7d_pct": None,
         },
         "summary": {},
+    }
+
+
+def _fraction_to_percent(raw_value: Any) -> int | None:
+    """Convert a 0..1 remaining_fraction value into a clamped integer percent."""
+    if not isinstance(raw_value, (int, float)) or isinstance(raw_value, bool):
+        return None
+    clamped = max(0.0, min(1.0, float(raw_value)))
+    return int(round(clamped * 100))
+
+
+def _format_window_summary(pct_5h: int | None, pct_7d: int | None) -> str:
+    """Format 5h/7d remaining quota percentages concisely."""
+    parts: list[str] = []
+    if pct_5h is not None:
+        parts.append(f"5h: {pct_5h}%")
+    if pct_7d is not None:
+        parts.append(f"7d: {pct_7d}%")
+    return " | ".join(parts)
+
+
+def extract_quota_details(raw_quota: dict[str, Any], raw_summary: dict[str, Any]) -> dict[str, Any]:
+    """Extract sanitized quota percentages and compact labels from agy usage --json."""
+    available = bool(raw_quota.get("available"))
+    fetched_at = raw_quota.get("fetched_at") if isinstance(raw_quota.get("fetched_at"), str) else None
+    fallback_summary = str(raw_quota.get("summary") or raw_summary.get("quota_summary") or "").strip() or "brak danych"
+
+    gemini_5h_pct: int | None = None
+    gemini_7d_pct: int | None = None
+    third_party_5h_pct: int | None = None
+    third_party_7d_pct: int | None = None
+
+    raw = raw_quota.get("raw")
+    command = raw.get("command") if isinstance(raw, dict) else None
+    data = command.get("data") if isinstance(command, dict) else None
+    groups = data.get("groups") if isinstance(data, dict) else None
+
+    if isinstance(groups, list):
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            group_name = str(group.get("name") or "").strip().lower()
+            is_gemini_group = "gemini" in group_name
+            buckets = group.get("buckets")
+            if not isinstance(buckets, list):
+                continue
+            for bucket in buckets:
+                if not isinstance(bucket, dict):
+                    continue
+                bucket_id = str(bucket.get("id") or "").strip().lower()
+                window = str(bucket.get("window") or "").strip().lower()
+                pct = _fraction_to_percent(bucket.get("remaining_fraction"))
+                if pct is None:
+                    continue
+                if bucket_id == "gemini-5h" or (is_gemini_group and window == "5h"):
+                    gemini_5h_pct = pct
+                elif bucket_id == "gemini-weekly" or (is_gemini_group and window == "weekly"):
+                    gemini_7d_pct = pct
+                elif bucket_id == "3p-5h" or (not is_gemini_group and window == "5h"):
+                    third_party_5h_pct = pct
+                elif bucket_id == "3p-weekly" or (not is_gemini_group and window == "weekly"):
+                    third_party_7d_pct = pct
+
+    gemini_summary = _format_window_summary(gemini_5h_pct, gemini_7d_pct)
+    third_party_summary = _format_window_summary(third_party_5h_pct, third_party_7d_pct) or "brak danych"
+
+    if gemini_summary:
+        summary = gemini_summary
+    elif third_party_summary != "brak danych":
+        summary = third_party_summary
+    else:
+        summary = fallback_summary
+
+    return {
+        "available": available,
+        "fetched_at": fetched_at,
+        "gemini_5h_pct": gemini_5h_pct,
+        "gemini_7d_pct": gemini_7d_pct,
+        "3p_5h_pct": third_party_5h_pct,
+        "3p_7d_pct": third_party_7d_pct,
+        "summary": summary,
+        "3p_summary": third_party_summary,
     }
 
 
@@ -335,19 +426,26 @@ def collect_tokens_payload(tokens_mirror_path: Path | None) -> dict[str, Any]:
     sanitized_summary["compactions_7d"] = compactions_7d
     sanitized_summary["cold_cache_5m_7d"] = cold_cache_5m_7d
 
-    quota_available = bool(raw_quota.get("available"))
-    quota_fetched_at = raw_quota.get("fetched_at") if isinstance(raw_quota.get("fetched_at"), str) else None
-    quota_summary = str(raw_quota.get("summary") or raw_summary.get("quota_summary") or "").strip() or "brak danych"
+    quota_details = extract_quota_details(raw_quota, raw_summary)
 
-    payload["quota_available"] = quota_available
-    payload["quota_fetched_at"] = quota_fetched_at
-    payload["quota_summary"] = quota_summary
-    sanitized_summary["quota_summary"] = quota_summary
+    payload["quota_available"] = quota_details["available"]
+    payload["quota_fetched_at"] = quota_details["fetched_at"]
+    payload["quota_gemini_5h_pct"] = quota_details["gemini_5h_pct"]
+    payload["quota_gemini_7d_pct"] = quota_details["gemini_7d_pct"]
+    payload["quota_3p_5h_pct"] = quota_details["3p_5h_pct"]
+    payload["quota_3p_7d_pct"] = quota_details["3p_7d_pct"]
+    payload["quota_summary"] = quota_details["summary"]
+    payload["quota_3p_summary"] = quota_details["3p_summary"]
+    sanitized_summary["quota_summary"] = quota_details["summary"]
 
     payload["quota"] = {
-        "available": quota_available,
-        "fetched_at": quota_fetched_at,
-        "summary": quota_summary,
+        "available": quota_details["available"],
+        "fetched_at": quota_details["fetched_at"],
+        "summary": quota_details["summary"],
+        "gemini_5h_pct": quota_details["gemini_5h_pct"],
+        "gemini_7d_pct": quota_details["gemini_7d_pct"],
+        "3p_5h_pct": quota_details["3p_5h_pct"],
+        "3p_7d_pct": quota_details["3p_7d_pct"],
     }
     payload["summary"] = sanitized_summary
     return payload

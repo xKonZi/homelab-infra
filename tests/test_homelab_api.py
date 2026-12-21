@@ -274,13 +274,52 @@ class HomelabApiTests(unittest.TestCase):
                 "compactions_7d": 0,
                 "cold_cache_5m_7d": 88,
                 "summary_7d": "in 22.2M | out 1.9M | cache 87.1%",
-                "quota_summary": "5h: 72% | 7d: 84%",
+                "quota_summary": "OK (szczegóły w JSON)",
             },
             "quota": {
                 "available": True,
                 "fetched_at": "2026-12-21T18:20:00+01:00",
-                "summary": "5h: 72% | 7d: 84%",
-                "raw": {"fiveHour": {"remainingPercent": 72}},
+                "summary": "OK (szczegóły w JSON)",
+                "raw": {
+                    "status": "SUCCESS",
+                    "command": {
+                        "name": "usage",
+                        "data": {
+                            "groups": [
+                                {
+                                    "name": "Gemini Models",
+                                    "buckets": [
+                                        {
+                                            "id": "gemini-weekly",
+                                            "window": "weekly",
+                                            "remaining_fraction": 0.7912245988845825,
+                                        },
+                                        {
+                                            "id": "gemini-5h",
+                                            "window": "5h",
+                                            "remaining_fraction": 0.9532756805419922,
+                                        },
+                                    ],
+                                },
+                                {
+                                    "name": "Claude and GPT models",
+                                    "buckets": [
+                                        {
+                                            "id": "3p-weekly",
+                                            "window": "weekly",
+                                            "remaining_fraction": 1,
+                                        },
+                                        {
+                                            "id": "3p-5h",
+                                            "window": "5h",
+                                            "remaining_fraction": 1,
+                                        },
+                                    ],
+                                },
+                            ]
+                        },
+                    },
+                },
             },
             "windows": {
                 "7d": {
@@ -305,8 +344,14 @@ class HomelabApiTests(unittest.TestCase):
         self.assertEqual(data_ok["compact_24h"], "6.5M / 422k")
         self.assertEqual(data_ok["compact_7d"], "22.2M / 1.9M")
         self.assertEqual(data_ok["cache_hit_label_7d"], "87.1%")
-        self.assertEqual(data_ok["quota_summary"], "5h: 72% | 7d: 84%")
+        self.assertEqual(data_ok["quota_summary"], "5h: 95% | 7d: 79%")
+        self.assertEqual(data_ok["quota_gemini_5h_pct"], 95)
+        self.assertEqual(data_ok["quota_gemini_7d_pct"], 79)
+        self.assertEqual(data_ok["quota_3p_5h_pct"], 100)
+        self.assertEqual(data_ok["quota_3p_7d_pct"], 100)
+        self.assertEqual(data_ok["quota_3p_summary"], "5h: 100% | 7d: 100%")
         self.assertTrue(data_ok["quota_available"])
+        self.assertNotIn("remaining_fraction", body_ok)
         self.assertNotEqual(data_ok["updated_human"], "brak danych")
         self.assertIsInstance(data_ok["age_seconds"], int)
 
@@ -314,7 +359,7 @@ class HomelabApiTests(unittest.TestCase):
         self.assertEqual(st_txt, 200)
         self.assertIn("Antigravity (", body_txt)
         self.assertIn("5h: in 1.2M | out 83k | cache 82.6%", body_txt)
-        self.assertIn("Quota: 5h: 72% | 7d: 84%", body_txt)
+        self.assertIn("Quota: 5h: 95% | 7d: 79%", body_txt)
         self.assertNotIn("TOP_SECRET_PROMPT_LABEL", body_txt)
         self._assert_no_secrets(body_ok + body_txt)
 
