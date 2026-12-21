@@ -574,6 +574,13 @@ class HomepageTemplateTests(unittest.TestCase):
         svg_text = svg_path.read_text(encoding="utf-8")
         root = ET.fromstring(svg_text)
         self.assertTrue(root.tag.endswith("svg"))
+        self.assertEqual(root.attrib.get("preserveAspectRatio"), "xMidYMax slice")
+        lantern_circle = next(
+            (el for el in root.iter() if el.tag.endswith("circle") and el.attrib.get("class") == "lantern"),
+            None,
+        )
+        self.assertIsNotNone(lantern_circle, "Missing .lantern circle in lookout-twilight.svg")
+        self.assertGreaterEqual(float(lantern_circle.attrib["cy"]), 700.0)
         self.assertIn("@keyframes", svg_text)
         self.assertIn("prefers-reduced-motion", svg_text)
         for color in ("#17201d", "#eba94f", "#f3cf92", "#0e1312"):

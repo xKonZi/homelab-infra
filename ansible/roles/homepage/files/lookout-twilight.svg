@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice">
   <defs>
     <style>
       @keyframes mistDrift {
@@ -41,43 +41,38 @@
 
     <linearGradient id="twilightSky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#17201d"/>
-      <stop offset="32%" stop-color="#29322c"/>
-      <stop offset="62%" stop-color="#524433"/>
-      <stop offset="86%" stop-color="#6b5338"/>
-      <stop offset="100%" stop-color="#2d3f37"/>
+      <stop offset="48%" stop-color="#1f2a26"/>
+      <stop offset="70%" stop-color="#3a362c"/>
+      <stop offset="82%" stop-color="#5e4934"/>
+      <stop offset="92%" stop-color="#2d3f37"/>
+      <stop offset="100%" stop-color="#0e1312"/>
     </linearGradient>
 
-    <radialGradient id="amberHorizonGlow" cx="74%" cy="32%" r="36%">
-      <stop offset="0%" stop-color="#eba94f" stop-opacity="0.24"/>
-      <stop offset="52%" stop-color="#d4a359" stop-opacity="0.08"/>
+    <radialGradient id="amberHorizonGlow" cx="72.5%" cy="80%" r="32%">
+      <stop offset="0%" stop-color="#f3cf92" stop-opacity="0.36"/>
+      <stop offset="30%" stop-color="#eba94f" stop-opacity="0.20"/>
+      <stop offset="62%" stop-color="#b8732a" stop-opacity="0.07"/>
       <stop offset="100%" stop-color="#17201d" stop-opacity="0"/>
     </radialGradient>
 
     <radialGradient id="lanternAura" cx="50%" cy="50%" r="50%">
       <stop offset="0%" stop-color="#f3cf92" stop-opacity="0.92"/>
-      <stop offset="32%" stop-color="#eba94f" stop-opacity="0.34"/>
+      <stop offset="32%" stop-color="#eba94f" stop-opacity="0.36"/>
       <stop offset="70%" stop-color="#d4a359" stop-opacity="0.09"/>
       <stop offset="100%" stop-color="#eba94f" stop-opacity="0"/>
     </radialGradient>
 
     <linearGradient id="mistBand" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#eba94f" stop-opacity="0"/>
-      <stop offset="30%" stop-color="#d4a359" stop-opacity="0.16"/>
-      <stop offset="55%" stop-color="#f3cf92" stop-opacity="0.22"/>
-      <stop offset="80%" stop-color="#d4a359" stop-opacity="0.12"/>
+      <stop offset="28%" stop-color="#d4a359" stop-opacity="0.16"/>
+      <stop offset="56%" stop-color="#f3cf92" stop-opacity="0.26"/>
+      <stop offset="82%" stop-color="#d4a359" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#eba94f" stop-opacity="0"/>
-    </linearGradient>
-
-    <linearGradient id="riverGlint" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f3cf92" stop-opacity="0.36"/>
-      <stop offset="65%" stop-color="#d4a359" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#13201c" stop-opacity="0"/>
     </linearGradient>
 
     <linearGradient id="bottomMerge" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#0e1312" stop-opacity="0"/>
-      <stop offset="75%" stop-color="#0e1312" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#0e1312" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#0e1312" stop-opacity="0.55"/>
     </linearGradient>
   </defs>
 
@@ -85,66 +80,67 @@
   <rect width="1600" height="900" fill="url(#twilightSky)"/>
   <rect width="1600" height="900" fill="url(#amberHorizonGlow)"/>
 
-  <!-- Subtle stars -->
-  <g opacity="0.62">
-    <circle cx="145" cy="82" r="1.6" fill="#eae6dc"/>
-    <circle cx="290" cy="138" r="1.2" fill="#f3cf92"/>
-    <circle cx="420" cy="68" r="1.4" fill="#eae6dc"/>
-    <circle cx="568" cy="122" r="1.1" fill="#eae6dc"/>
-    <circle cx="712" cy="76" r="1.7" fill="#f3cf92"/>
-    <circle cx="860" cy="108" r="1.2" fill="#eae6dc"/>
-    <circle cx="990" cy="64" r="1.5" fill="#eae6dc"/>
-    <circle cx="1115" cy="112" r="1.2" fill="#f3cf92"/>
-    <circle cx="1295" cy="84" r="1.6" fill="#eae6dc"/>
-    <circle cx="1420" cy="130" r="1.3" fill="#f3cf92"/>
-    <circle cx="1510" cy="72" r="1.1" fill="#eae6dc"/>
-    <circle cx="215" cy="212" r="1" fill="#eae6dc" opacity="0.65"/>
-    <circle cx="640" cy="186" r="1" fill="#eae6dc" opacity="0.6"/>
-    <circle cx="1370" cy="202" r="1.1" fill="#f3cf92" opacity="0.55"/>
+  <!-- Subtle stars visible through card gaps -->
+  <g opacity="0.58">
+    <circle cx="145" cy="68" r="1.5" fill="#eae6dc"/>
+    <circle cx="290" cy="142" r="1.2" fill="#f3cf92"/>
+    <circle cx="435" cy="54" r="1.4" fill="#eae6dc"/>
+    <circle cx="580" cy="186" r="1.1" fill="#eae6dc"/>
+    <circle cx="725" cy="92" r="1.6" fill="#f3cf92"/>
+    <circle cx="885" cy="248" r="1.2" fill="#eae6dc"/>
+    <circle cx="1010" cy="74" r="1.5" fill="#eae6dc"/>
+    <circle cx="1145" cy="216" r="1.2" fill="#f3cf92"/>
+    <circle cx="1305" cy="88" r="1.6" fill="#eae6dc"/>
+    <circle cx="1440" cy="168" r="1.3" fill="#f3cf92"/>
+    <circle cx="1518" cy="62" r="1.1" fill="#eae6dc"/>
+    <circle cx="218" cy="364" r="1.1" fill="#eae6dc" opacity="0.65"/>
+    <circle cx="648" cy="412" r="1.1" fill="#eae6dc" opacity="0.6"/>
+    <circle cx="1040" cy="458" r="1.2" fill="#f3cf92" opacity="0.58"/>
+    <circle cx="1385" cy="388" r="1.1" fill="#f3cf92" opacity="0.55"/>
+    <circle cx="385" cy="520" r="1.1" fill="#eae6dc" opacity="0.55"/>
+    <circle cx="820" cy="548" r="1.0" fill="#f3cf92" opacity="0.52"/>
   </g>
 
-  <!-- Distant birds -->
-  <g class="birds" stroke="#0c1311" stroke-width="2.2" fill="none" stroke-linecap="round" opacity="0.68">
-    <path d="M680,230 q8,-6 16,0 q8,-6 16,0"/>
-    <path d="M728,252 q6,-5 12,0 q6,-5 12,0"/>
-    <path d="M776,220 q7,-5 14,0 q7,-5 14,0"/>
-    <path d="M815,244 q5,-4 10,0 q5,-4 10,0"/>
+  <!-- Distant birds gliding in open dusk sky below bookmarks -->
+  <g class="birds" stroke="#0c1311" stroke-width="2.1" fill="none" stroke-linecap="round" opacity="0.72">
+    <path d="M645,712 q8,-6 16,0 q8,-6 16,0"/>
+    <path d="M692,726 q6,-5 12,0 q6,-5 12,0"/>
+    <path d="M736,704 q7,-5 14,0 q7,-5 14,0"/>
+    <path d="M770,720 q5,-4 10,0 q5,-4 10,0"/>
   </g>
 
-  <!-- Far mountain range with right lookout peak positioned in upper-middle third -->
-  <path d="M0,455 L110,382 L225,332 L340,378 L465,418 L600,362 L735,388 L855,342 L985,295 L1095,274 L1190,240 L1275,278 L1395,338 L1510,322 L1600,368 L1600,900 L0,900 Z" fill="#2d3f37"/>
+  <!-- Far mountain range with lookout peak at (1160, 756) and amber sunset rim -->
+  <path d="M0,806 L140,782 L285,796 L435,778 L590,802 L745,786 L895,798 L1045,780 L1160,756 L1275,782 L1410,800 L1520,788 L1600,804 L1600,900 L0,900 Z" fill="#2d3f37"/>
+  <path d="M0,806 L140,782 L285,796 L435,778 L590,802 L745,786 L895,798 L1045,780 L1160,756 L1275,782 L1410,800 L1520,788 L1600,804" fill="none" stroke="#eba94f" stroke-width="2" stroke-opacity="0.42" stroke-linejoin="round"/>
 
   <!-- Lookout tower amber glow and silhouette -->
-  <circle cx="1190" cy="218" r="82" fill="url(#lanternAura)" class="lantern"/>
+  <circle cx="1160" cy="736" r="78" fill="url(#lanternAura)" class="lantern"/>
   <g fill="#0c1311">
-    <rect x="1175" y="216" width="30" height="13" rx="1"/>
-    <polygon points="1167,216 1190,200 1213,216"/>
-    <rect x="1178" y="229" width="4" height="22"/>
-    <rect x="1198" y="229" width="4" height="22"/>
-    <line x1="1180" y1="234" x2="1200" y2="246" stroke="#0c1311" stroke-width="2.2"/>
-    <line x1="1200" y1="234" x2="1180" y2="246" stroke="#0c1311" stroke-width="2.2"/>
-    <line x1="1173" y1="229" x2="1207" y2="229" stroke="#0c1311" stroke-width="2"/>
+    <rect x="1146" y="731" width="28" height="12" rx="1"/>
+    <polygon points="1138,731 1160,716 1182,731"/>
+    <rect x="1149" y="743" width="3.5" height="20"/>
+    <rect x="1167.5" y="743" width="3.5" height="20"/>
+    <line x1="1151" y1="747" x2="1169" y2="758" stroke="#0c1311" stroke-width="2"/>
+    <line x1="1169" y1="747" x2="1151" y2="758" stroke="#0c1311" stroke-width="2"/>
+    <line x1="1143" y1="743" x2="1177" y2="743" stroke="#0c1311" stroke-width="2"/>
   </g>
-  <rect x="1182" y="219" width="16" height="7" rx="1" fill="#f3cf92" class="lantern"/>
-
-  <!-- Faint winding valley river glint -->
-  <path d="M775,405 C740,425 812,442 752,468 C695,492 848,518 892,575 L948,575 C900,515 768,492 802,465 C835,438 796,422 792,405 Z" fill="url(#riverGlint)"/>
+  <rect x="1152" y="734" width="16" height="6.5" rx="0.9" fill="#f3cf92" class="lantern"/>
 
   <!-- Drifting mist band 1 -->
-  <rect x="-80" y="340" width="1760" height="92" fill="url(#mistBand)" class="mist-one"/>
+  <rect x="-80" y="776" width="1760" height="44" fill="url(#mistBand)" class="mist-one"/>
 
-  <!-- Mid mountain ridge -->
-  <path d="M0,515 L140,445 L285,488 L430,426 L585,468 L740,492 L900,428 L1065,466 L1225,406 L1385,452 L1520,420 L1600,446 L1600,900 L0,900 Z" fill="#1e2f29"/>
+  <!-- Mid mountain ridge (dips slightly below tower peak) -->
+  <path d="M0,836 L160,810 L325,828 L495,808 L665,834 L845,812 L1005,832 L1105,824 L1160,830 L1225,826 L1385,812 L1520,830 L1600,820 L1600,900 L0,900 Z" fill="#1e2f29"/>
 
   <!-- Drifting mist band 2 -->
-  <rect x="-80" y="458" width="1760" height="96" fill="url(#mistBand)" class="mist-two"/>
+  <rect x="-80" y="822" width="1760" height="42" fill="url(#mistBand)" class="mist-two"/>
 
-  <!-- Near pine ridge -->
-  <path d="M0,582 L42,555 L60,488 L78,555 L118,548 L138,472 L158,548 L225,572 L252,508 L278,572 L355,584 L388,500 L420,582 L515,568 L552,492 L588,574 L695,606 L748,520 L795,606 L915,588 L960,502 L1005,588 L1125,566 L1180,468 L1232,562 L1335,546 L1382,478 L1428,552 L1525,536 L1568,482 L1600,545 L1600,900 L0,900 Z" fill="#13201c"/>
+  <!-- Near pine ridge framing the tower cleanly -->
+  <path d="M0,866 L48,850 L68,822 L88,850 L142,860 L168,826 L194,860 L265,868 L296,832 L326,868 L410,864 L442,824 L474,864 L558,870 L592,830 L626,870 L718,864 L750,820 L784,864 L872,868 L906,828 L940,868 L1022,864 L1052,832 L1082,864 L1120,868 L1138,846 L1156,868 L1190,872 L1208,848 L1228,872 L1266,866 L1296,824 L1328,866 L1402,862 L1432,828 L1462,862 L1528,858 L1558,818 L1586,858 L1600,860 L1600,900 L0,900 Z" fill="#13201c"/>
 
   <!-- Foreground dark valley silhouette -->
-  <path d="M0,670 Q280,618 560,685 T1140,655 T1600,672 L1600,900 L0,900 Z" fill="#0c1311"/>
+  <path d="M0,878 Q280,868 560,884 T1140,876 T1600,882 L1600,900 L0,900 Z" fill="#0c1311"/>
 
-  <!-- Soft lower blend into #0e1312 -->
-  <rect x="0" y="640" width="1600" height="260" fill="url(#bottomMerge)"/>
+  <!-- Subtle lower blend into #0e1312 for crisp footer icons -->
+  <rect x="0" y="865" width="1600" height="35" fill="url(#bottomMerge)"/>
 </svg>
