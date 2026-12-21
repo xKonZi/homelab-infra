@@ -95,13 +95,16 @@
         - src: custom.js.j2
           dest: custom.js
 
-    - name: Deploy Homepage background wallpaper
+    - name: Deploy Homepage background wallpapers
       ansible.builtin.copy:
-        src: wallpaper.jpg
-        dest: "{{ homepage_stack_dir }}/images/wallpaper.jpg"
+        src: "{{ item }}"
+        dest: "{{ homepage_stack_dir }}/images/{{ item }}"
         owner: "{{ admin_user }}"
         group: "{{ admin_user }}"
         mode: "0644"
+      loop:
+        - wallpaper.jpg
+        - lookout-twilight.svg
 
     - name: Start Homepage dashboard stack
       community.docker.docker_compose_v2:

@@ -1,1 +1,277 @@
 /* Managed by Ansible (homelab-infra, role: homepage) */
+
+/* Canonical Lookout Twilight palette (konzi-core/04-runbooks/design-system.md) */
+:root {
+  /* Surfaces */
+  --lt-bg: #0e1312;
+  --lt-sidebar: #0a0f0e;
+  --lt-card: #151d1b;
+  --lt-card-strong: #1a2422;
+  --lt-home-glow: rgba(235, 169, 79, 0.22);
+
+  /* Text & Accents */
+  --lt-fg: #eae6dc;
+  --lt-muted: #84968c;
+  --lt-primary: #eba94f;
+  --lt-primary-fg: #150f06;
+  --lt-code-fg: #f3cf92;
+  --lt-link: #eab364;
+
+  /* Borders */
+  --lt-border: rgba(184, 136, 71, 0.26);
+  --lt-card-border: rgba(232, 168, 78, 0.35);
+  --lt-card-border-strong: rgba(235, 169, 79, 0.53);
+
+  /* Status */
+  --lt-success: #6fcf97;
+  --lt-warning: #f4c85b;
+  --lt-error: #eb7a7a;
+
+  /* Scenery layers */
+  --lt-ridge-far: #2d3f37;
+  --lt-ridge-mid: #1e2f29;
+  --lt-ridge-near: #13201c;
+  --lt-ridge-front: #0c1311;
+}
+
+/* ==========================================================================
+   Night Mode — Lookout Twilight (animated SVG + dark pine glass)
+   ========================================================================== */
+
+html.dark,
+html.dark.theme-slate {
+  --bg-color: 14 19 18;
+  --color-50: 234 230 220;
+  --color-100: 243 207 146;
+  --color-200: 234 230 220;
+  --color-300: 196 205 198;
+  --color-400: 132 150 140;
+  --color-500: 235 169 79;
+  --color-600: 45 63 55;
+  --color-700: 26 36 34;
+  --color-800: 21 29 27;
+  --color-900: 10 15 14;
+  --scrollbar-thumb: rgba(235, 169, 79, 0.34);
+  --scrollbar-track: #0a0f0e;
+}
+
+html.dark #background {
+  background-color: var(--lt-bg) !important;
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(14, 19, 18, 0.32) 0%,
+      rgba(14, 19, 18, 0.18) 48%,
+      rgba(14, 19, 18, 0.42) 100%
+    ),
+    url("/images/lookout-twilight.svg") !important;
+  background-position: center bottom !important;
+  background-size: cover !important;
+  background-repeat: no-repeat !important;
+}
+
+html.dark #inner_wrapper {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Header & top resource bar */
+html.dark #information-widgets {
+  border-color: var(--lt-card-border) !important;
+}
+
+html.dark .information-widget-resource .resource-icon {
+  color: var(--lt-primary) !important;
+}
+
+html.dark .information-widget-resource .resource-usage {
+  background-color: rgba(234, 230, 220, 0.14) !important;
+}
+
+html.dark .information-widget-resource .resource-usage > div {
+  background-color: var(--lt-primary) !important;
+}
+
+/* Section headers & icons */
+html.dark .service-group-name,
+html.dark .bookmark-group-name {
+  color: var(--lt-fg) !important;
+  text-shadow: 0 1px 6px rgba(10, 15, 14, 0.65);
+}
+
+html.dark .service-group-icon,
+html.dark .bookmark-group-icon {
+  color: var(--lt-primary) !important;
+}
+
+/* Glass cards (services & bookmarks) */
+html.dark .service-card,
+html.dark .bookmark > a {
+  background: rgba(21, 29, 27, 0.78) !important;
+  border: 1px solid var(--lt-card-border) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+  color: var(--lt-fg) !important;
+  box-shadow: 0 6px 20px rgba(7, 11, 10, 0.32) !important;
+}
+
+html.dark .service-card:hover,
+html.dark .bookmark > a:hover {
+  background: rgba(26, 36, 34, 0.86) !important;
+  border-color: var(--lt-card-border-strong) !important;
+  box-shadow:
+    0 0 0 1px rgba(235, 169, 79, 0.14),
+    0 10px 28px rgba(7, 11, 10, 0.42) !important;
+}
+
+/* Inner metric tiles */
+html.dark .service-block {
+  background: rgba(10, 15, 14, 0.52) !important;
+  border: 1px solid rgba(184, 136, 71, 0.16);
+}
+
+html.dark .service-block-value {
+  color: var(--lt-fg) !important;
+}
+
+html.dark .service-block-label {
+  color: var(--lt-muted) !important;
+  opacity: 0.92 !important;
+}
+
+/* Card typography & hover accents */
+html.dark .service-name,
+html.dark .bookmark-name {
+  color: var(--lt-fg) !important;
+}
+
+html.dark .service-card:hover .service-name,
+html.dark .bookmark > a:hover .bookmark-name {
+  color: var(--lt-code-fg) !important;
+}
+
+html.dark .bookmark-description {
+  color: var(--lt-muted) !important;
+}
+
+/* Search bar & quick-search dialog */
+html.dark .information-widget-search input {
+  background: rgba(21, 29, 27, 0.78) !important;
+  border: 1px solid var(--lt-card-border) !important;
+  color: var(--lt-fg) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+html.dark .information-widget-search input::placeholder {
+  color: var(--lt-muted) !important;
+}
+
+html.dark .information-widget-search input:focus {
+  border-color: var(--lt-primary) !important;
+  box-shadow: 0 0 0 1px rgba(235, 169, 79, 0.35) !important;
+}
+
+html.dark dialog {
+  background: rgba(21, 29, 27, 0.95) !important;
+  border: 1px solid var(--lt-card-border) !important;
+  color: var(--lt-fg) !important;
+}
+
+html.dark dialog input {
+  background: rgba(10, 15, 14, 0.88) !important;
+  border-color: var(--lt-border) !important;
+  color: var(--lt-fg) !important;
+}
+
+html.dark dialog input::placeholder {
+  color: var(--lt-muted) !important;
+}
+
+/* Footer icons */
+html.dark #footer #style svg {
+  color: var(--lt-fg) !important;
+  transition: color 150ms ease;
+}
+
+html.dark #footer #style svg:hover {
+  color: var(--lt-primary) !important;
+}
+
+/* ==========================================================================
+   Day Mode — Green Firewatch (morning mist veil + frosted daylight glass)
+   ========================================================================== */
+
+html.light,
+html.light.theme-slate {
+  --bg-color: 234 242 238;
+  --color-500: 71 96 86;
+  --color-700: 26 46 39;
+  --color-800: 19 34 29;
+  --color-900: 12 22 19;
+}
+
+html.light #background {
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(238, 245, 241, 0.56) 0%,
+      rgba(232, 242, 237, 0.48) 52%,
+      rgba(226, 238, 232, 0.62) 100%
+    ),
+    url("/images/wallpaper.jpg") !important;
+  background-position: center !important;
+  background-size: cover !important;
+  background-repeat: no-repeat !important;
+}
+
+html.light #inner_wrapper {
+  backdrop-filter: blur(2px) brightness(1.02) saturate(1.08) !important;
+  -webkit-backdrop-filter: blur(2px) brightness(1.02) saturate(1.08) !important;
+}
+
+html.light #information-widgets {
+  border-color: rgba(30, 56, 47, 0.28) !important;
+}
+
+html.light .information-widget-resource .resource-icon {
+  color: #1f5140 !important;
+}
+
+html.light .information-widget-resource .resource-usage > div {
+  background-color: #2d6a4f !important;
+}
+
+html.light .service-card,
+html.light .bookmark > a {
+  background: rgba(247, 251, 249, 0.80) !important;
+  border: 1px solid rgba(30, 56, 47, 0.20) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+}
+
+html.light .service-card:hover,
+html.light .bookmark > a:hover {
+  background: rgba(252, 254, 253, 0.90) !important;
+  border-color: rgba(184, 116, 30, 0.48) !important;
+}
+
+html.light .service-block {
+  background: rgba(226, 237, 231, 0.68) !important;
+  border: 1px solid rgba(30, 56, 47, 0.12);
+}
+
+html.light .information-widget-search input {
+  background: rgba(247, 251, 249, 0.84) !important;
+  border: 1px solid rgba(30, 56, 47, 0.24) !important;
+}
+
+html.light .information-widget-search input:focus {
+  border-color: #b8741e !important;
+}
+
+/* Keep white NotebookLM glyph visible against frosted daylight cards */
+html.light .bookmark[data-name="NotebookLM"] .bookmark-icon img,
+html.light .bookmark[data-name="NotebookLM"] .bookmark-icon svg {
+  filter: invert(0.86) sepia(0.12);
+}

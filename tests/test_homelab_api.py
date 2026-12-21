@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -556,6 +557,8 @@ class HomepageTemplateTests(unittest.TestCase):
 
             if name == "settings.yaml.j2":
                 self.assertIn("AI", parsed["layout"])
+                self.assertNotIn("theme", parsed)
+                self.assertEqual(parsed["background"]["image"], "/images/wallpaper.jpg")
 
             if name == "widgets.yaml.j2":
                 self.assertIn("openmeteo", rendered)
@@ -564,6 +567,43 @@ class HomepageTemplateTests(unittest.TestCase):
         wallpaper_path = REPO_ROOT / "ansible" / "roles" / "homepage" / "files" / "wallpaper.jpg"
         self.assertTrue(wallpaper_path.is_file(), "Missing Homepage wallpaper.jpg")
         self.assertGreater(wallpaper_path.stat().st_size, 0, "Homepage wallpaper.jpg is empty")
+
+    def test_lookout_twilight_theme_assets_css_and_tasks(self) -> None:
+        svg_path = REPO_ROOT / "ansible" / "roles" / "homepage" / "files" / "lookout-twilight.svg"
+        self.assertTrue(svg_path.is_file(), "Missing Homepage lookout-twilight.svg")
+        svg_text = svg_path.read_text(encoding="utf-8")
+        root = ET.fromstring(svg_text)
+        self.assertTrue(root.tag.endswith("svg"))
+        self.assertIn("@keyframes", svg_text)
+        self.assertIn("prefers-reduced-motion", svg_text)
+        for color in ("#17201d", "#eba94f", "#f3cf92", "#0e1312"):
+            self.assertIn(color, svg_text)
+
+        css_text = (HOMEPAGE_TEMPLATES_DIR / "custom.css.j2").read_text(encoding="utf-8")
+        for token in (
+            "--lt-bg: #0e1312",
+            "--lt-card: #151d1b",
+            "--lt-primary: #eba94f",
+            "--lt-card-border:",
+            "html.dark #background",
+            "/images/lookout-twilight.svg",
+            "html.dark #inner_wrapper",
+            "backdrop-filter: none !important",
+            "html.light #background",
+            "/images/wallpaper.jpg",
+        ):
+            self.assertIn(token, css_text)
+
+        tasks_path = REPO_ROOT / "ansible" / "roles" / "homepage" / "tasks" / "main.yml"
+        tasks_data = yaml.safe_load(tasks_path.read_text(encoding="utf-8"))
+        self.assertIsNotNone(tasks_data)
+        wallpaper_task = next(
+            task
+            for block in tasks_data
+            for task in block.get("block", [])
+            if task.get("name") == "Deploy Homepage background wallpapers"
+        )
+        self.assertEqual(wallpaper_task["loop"], ["wallpaper.jpg", "lookout-twilight.svg"])
 
     def test_token_telemetry_units_and_modified_ansible_yaml(self) -> None:
         templates_dir = REPO_ROOT / "ansible" / "roles" / "agent_host" / "templates"
