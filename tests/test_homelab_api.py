@@ -9,6 +9,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -620,15 +621,105 @@ class HomepageTemplateTests(unittest.TestCase):
         timer_tmpl = (templates_dir / "konzi-token-telemetry.timer.j2").read_text(encoding="utf-8")
         self.assertIn("--with-quota --write-mirror", service_tmpl)
         self.assertIn("{{ homelab_api_tokens_mirror_path }}", service_tmpl)
+        self.assertIn("Environment=KONZI_AGY_BIN={{ agent_host_agy_cli_bin_path }}", service_tmpl)
         self.assertIn("OnUnitActiveSec={{ agent_host_token_telemetry_interval }}", timer_tmpl)
         self.assertIn("Persistent=false", timer_tmpl)
 
-        for rel_path in (
-            "ansible/inventory/group_vars/all/vars.yml",
-            "ansible/roles/agent_host/tasks/main.yml",
+        vars_data = yaml.safe_load(
+            (REPO_ROOT / "ansible/inventory/group_vars/all/vars.yml").read_text(encoding="utf-8")
+        )
+        self.assertIsNotNone(vars_data)
+        self.assertIn("agent_host_agy_cli_libexec_dir", vars_data)
+        self.assertIn("agent_host_agy_cli_raw_bin_path", vars_data)
+        self.assertIn("agent_host_agy_cli_home_dir", vars_data)
+        excludes = vars_data["backup_exclude_patterns"]
+        for suffix in (
+            "agy-cli-home/.cache",
+            "agy-cli-home/.gemini/antigravity-cli/cache",
+            "agy-cli-home/.gemini/antigravity-cli/crashes",
+            "agy-cli-home/.gemini/antigravity-cli/updater",
         ):
-            data = yaml.safe_load((REPO_ROOT / rel_path).read_text(encoding="utf-8"))
-            self.assertIsNotNone(data, f"Failed to parse YAML: {rel_path}")
+            self.assertTrue(any(suffix in entry for entry in excludes), f"Missing backup exclude: {suffix}")
+
+        tasks_data = yaml.safe_load(
+            (REPO_ROOT / "ansible/roles/agent_host/tasks/main.yml").read_text(encoding="utf-8")
+        )
+        self.assertIsNotNone(tasks_data)
+        task_names = [task["name"] for block in tasks_data for task in block.get("block", [])]
+        for expected_name in (
+            "Ensure isolated Antigravity CLI directories exist",
+            "Check if raw Antigravity CLI (agy) binary is installed",
+            "Install raw Antigravity CLI (agy) binary into isolated libexec directory",
+            "Deploy isolated Antigravity CLI wrapper",
+        ):
+            self.assertIn(expected_name, task_names)
+
+    def test_agy_wrapper_template_isolates_environment_and_creates_symlink(self) -> None:
+        template_path = REPO_ROOT / "ansible" / "roles" / "agent_host" / "templates" / "agy-wrapper.sh.j2"
+        raw_template = template_path.read_text(encoding="utf-8")
+
+        with tempfile.TemporaryDirectory(prefix="agy-wrap-") as tmpdir:
+            tmp = Path(tmpdir)
+            isolated_home = tmp / "isolated-home"
+            raw_bin = tmp / "libexec" / "agy"
+            wrapper = tmp / "bin" / "agy"
+            wrapper.parent.mkdir(parents=True)
+
+            rendered = raw_template.replace("{{ agent_host_agy_cli_home_dir }}", str(isolated_home))
+            rendered = rendered.replace("{{ agent_host_agy_cli_raw_bin_path }}", str(raw_bin))
+            wrapper.write_text(rendered, encoding="utf-8")
+            wrapper.chmod(0o700)
+
+            syntax = subprocess.run(["bash", "-n", str(wrapper)], capture_output=True, text=True, check=False)
+            self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+            # Missing raw binary fails fast with exit 127.
+            missing = subprocess.run([str(wrapper), "usage", "--json"], capture_output=True, text=True, check=False)
+            self.assertEqual(missing.returncode, 127)
+            self.assertIn("not found or not executable", missing.stderr)
+
+            # Seed stub binary and unified token file to test env isolation + symlink self-heal.
+            raw_bin.parent.mkdir(parents=True)
+            raw_bin.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "keys = ('HOME', 'ANTIGRAVITY_GEMINI_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', "
+                "'XDG_DATA_HOME', 'XDG_STATE_HOME', 'AGY_CLI_DISABLE_AUTO_UPDATE', "
+                "'AGY_CLI_FORCE_FILE_TOKEN_STORAGE', 'DBUS_SESSION_BUS_ADDRESS')\n"
+                "print(json.dumps({'env': {k: os.environ.get(k) for k in keys}, 'args': sys.argv[1:]}))\n",
+                encoding="utf-8",
+            )
+            raw_bin.chmod(0o700)
+
+            cli_data = isolated_home / ".gemini" / "antigravity-cli"
+            cli_data.mkdir(parents=True)
+            (cli_data / "antigravity-oauth-token-unified").write_text("dummy", encoding="utf-8")
+
+            parent_env = os.environ.copy()
+            parent_env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/run/user/1000/bus"
+            proc = subprocess.run(
+                [str(wrapper), "usage", "--json"],
+                env=parent_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["args"], ["usage", "--json"])
+            self.assertEqual(out["env"]["HOME"], str(isolated_home))
+            self.assertEqual(out["env"]["ANTIGRAVITY_GEMINI_DIR"], str(isolated_home / ".gemini"))
+            self.assertEqual(out["env"]["XDG_CONFIG_HOME"], str(isolated_home / ".config"))
+            self.assertEqual(out["env"]["XDG_CACHE_HOME"], str(isolated_home / ".cache"))
+            self.assertEqual(out["env"]["XDG_DATA_HOME"], str(isolated_home / ".local" / "share"))
+            self.assertEqual(out["env"]["XDG_STATE_HOME"], str(isolated_home / ".local" / "state"))
+            self.assertEqual(out["env"]["AGY_CLI_DISABLE_AUTO_UPDATE"], "1")
+            self.assertEqual(out["env"]["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1")
+            self.assertIsNone(out["env"]["DBUS_SESSION_BUS_ADDRESS"])
+
+            token_link = cli_data / "antigravity-oauth-token"
+            self.assertTrue(token_link.is_symlink())
+            self.assertEqual(os.readlink(token_link), "antigravity-oauth-token-unified")
 
     def test_all_required_readonly_skeleton_templates_exist(self) -> None:
         required_templates = (

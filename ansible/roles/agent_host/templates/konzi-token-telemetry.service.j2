@@ -6,4 +6,5 @@ ConditionPathExists={{ agent_host_token_telemetry_script }}
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 {{ agent_host_token_telemetry_script }} --with-quota --write-mirror {{ homelab_api_tokens_mirror_path }}
+Environment=KONZI_AGY_BIN={{ agent_host_agy_cli_bin_path }}
 Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

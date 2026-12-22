@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Managed by Ansible
+# Isolated launcher for Antigravity CLI (agy) so its OAuth token, session file,
+# config, and updater never collide with antigravity-hub.service (~/.gemini).
+set -euo pipefail
+
+ISOLATED_HOME="{{ agent_host_agy_cli_home_dir }}"
+RAW_BIN="{{ agent_host_agy_cli_raw_bin_path }}"
+CLI_DATA_DIR="${ISOLATED_HOME}/.gemini/antigravity-cli"
+
+if [[ ! -x "${RAW_BIN}" ]]; then
+  echo "agy-wrapper: raw binary not found or not executable: ${RAW_BIN}" >&2
+  exit 127
+fi
+
+mkdir -p \
+  "${ISOLATED_HOME}/.config" \
+  "${ISOLATED_HOME}/.cache" \
+  "${ISOLATED_HOME}/.local/share" \
+  "${ISOLATED_HOME}/.local/state" \
+  "${CLI_DATA_DIR}"
+chmod 700 "${ISOLATED_HOME}"
+
+# Headless Ubuntu Server workaround (agy 1.6.1+): 'agy login --no-browser'
+# writes antigravity-oauth-token-unified while 'login --status' and 'usage'
+# read antigravity-oauth-token.
+if [[ -f "${CLI_DATA_DIR}/antigravity-oauth-token-unified" \
+   && ! -e "${CLI_DATA_DIR}/antigravity-oauth-token" \
+   && ! -L "${CLI_DATA_DIR}/antigravity-oauth-token" ]]; then
+  ln -s "antigravity-oauth-token-unified" "${CLI_DATA_DIR}/antigravity-oauth-token"
+fi
+
+unset DBUS_SESSION_BUS_ADDRESS
+
+export HOME="${ISOLATED_HOME}"
+export ANTIGRAVITY_GEMINI_DIR="${ISOLATED_HOME}/.gemini"
+export XDG_CONFIG_HOME="${ISOLATED_HOME}/.config"
+export XDG_CACHE_HOME="${ISOLATED_HOME}/.cache"
+export XDG_DATA_HOME="${ISOLATED_HOME}/.local/share"
+export XDG_STATE_HOME="${ISOLATED_HOME}/.local/state"
+export AGY_CLI_DISABLE_AUTO_UPDATE=1
+export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+
+exec "${RAW_BIN}" "$@"
