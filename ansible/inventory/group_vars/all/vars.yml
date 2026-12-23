@@ -158,6 +158,14 @@ caddy_ufw_rules:
   - port: 443
     proto: udp
     comment: Caddy HTTP/3 QUIC over Tailscale only
+caddy_local_hosts_enabled: true
+caddy_local_hostnames:
+  - status.home.konzi.dev
+  - ntfy.home.konzi.dev
+  - cal.home.konzi.dev
+  - tasks.home.konzi.dev
+  - api.home.konzi.dev
+  - pulse.home.konzi.dev
 
 # Push notifications — ntfy (Stage W2.2, ADR-012)
 ntfy_enabled: true

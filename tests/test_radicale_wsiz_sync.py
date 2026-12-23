@@ -9,12 +9,15 @@ import importlib.util
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from urllib.parse import unquote
 from xml.sax.saxutils import escape
 
@@ -694,6 +697,78 @@ class WsizMockIntegrationTests(unittest.TestCase):
         self.assertEqual(data2["updated"], 0)
         self.assertEqual(data2["deleted"], 0)
         self.assertEqual([r[0] for r in self.state.requests], ["GET", "REPORT"])
+
+
+class TransportRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.secret_url = "https://outlook.office365.com/owa/calendar/super-secret-token/reachcalendar.ics"
+        self.config = wsiz.SyncConfig(
+            base_url="https://cal.home.konzi.dev",
+            username="radicale-sync",
+            password="sync-secret-password",
+            ics_url=self.secret_url,
+            target_collection="konzi/studia-wsiz",
+            uid_prefix="konzi-wsiz-sync-",
+            online_reminder="-PT15M",
+            default_tz="Europe/Warsaw",
+            notify_bin="/nonexistent/notify",
+            notify_topic="alerts",
+            timeout=5.0,
+        )
+        self.client = wsiz.WsizSyncClient(self.config)
+
+    @staticmethod
+    def _mock_response(status: int, body: bytes, headers: dict[str, str] | None = None) -> mock.MagicMock:
+        resp = mock.MagicMock()
+        resp.status = status
+        resp.headers = headers or {}
+        resp.read.return_value = body
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        return resp
+
+    def test_transient_dns_error_recovers_on_third_attempt(self) -> None:
+        dns_err = urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+        ok_resp = self._mock_response(200, b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
+        with (
+            mock.patch.object(wsiz.urllib.request, "urlopen", side_effect=[dns_err, dns_err, ok_resp]) as m_open,
+            mock.patch.object(wsiz.time, "sleep") as m_sleep,
+        ):
+            payload = self.client.fetch_ics_feed()
+        self.assertIn("BEGIN:VCALENDAR", payload)
+        self.assertEqual(m_open.call_count, 3)
+        self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [2.0, 5.0])
+
+    def test_persistent_dns_error_fails_closed_with_secret_url_redacted(self) -> None:
+        dns_err = urllib.error.URLError(socket.gaierror(-3, f"failed fetching {self.secret_url}"))
+        with (
+            mock.patch.object(wsiz.urllib.request, "urlopen", side_effect=[dns_err, dns_err, dns_err]) as m_open,
+            mock.patch.object(wsiz.time, "sleep") as m_sleep,
+        ):
+            with self.assertRaises(wsiz.SyncError) as ctx:
+                self.client.fetch_ics_feed()
+        self.assertEqual(m_open.call_count, 3)
+        self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [2.0, 5.0])
+        msg = str(ctx.exception)
+        self.assertNotIn(self.secret_url, msg)
+        self.assertIn("<WSIZ_ICS_URL>", msg)
+
+    def test_http_error_is_never_retried(self) -> None:
+        http_err = urllib.error.HTTPError(
+            url=self.secret_url,
+            code=500,
+            msg="Internal Server Error",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b"feed boom"),
+        )
+        with (
+            mock.patch.object(wsiz.urllib.request, "urlopen", side_effect=http_err) as m_open,
+            mock.patch.object(wsiz.time, "sleep") as m_sleep,
+        ):
+            with self.assertRaises(wsiz.SyncError):
+                self.client.fetch_ics_feed()
+        self.assertEqual(m_open.call_count, 1)
+        m_sleep.assert_not_called()
 
 
 if __name__ == "__main__":

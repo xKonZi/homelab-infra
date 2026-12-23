@@ -18,12 +18,15 @@ import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 from typing import Iterable
 
@@ -32,6 +35,7 @@ DEFAULT_REMINDERS = "-P6DT6H,-PT6H"
 DEFAULT_UID_PREFIX = "konzi-carddav-sync-"
 DEFAULT_NOTIFY_BIN = "/usr/local/bin/homelab-notify"
 DEFAULT_NOTIFY_TOPIC = "alerts"
+DEFAULT_RETRY_DELAYS: tuple[float, ...] = (2.0, 5.0)
 DEFAULT_ANCHOR_YEAR = 2000
 
 DAV_NS = "DAV:"
@@ -92,6 +96,7 @@ class SyncConfig:
     notify_bin: str
     notify_topic: str
     timeout: float = 15.0
+    retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS
 
 
 @dataclasses.dataclass(frozen=True)
@@ -702,6 +707,42 @@ def inspect_existing_event(
     )
 
 
+def _is_retryable_transport_error(method: str, exc: BaseException) -> bool:
+    """Return True if a transport failure is safe to retry for the HTTP method."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    if method.upper() in ("GET", "REPORT", "HEAD", "OPTIONS"):
+        return isinstance(exc, (urllib.error.URLError, TimeoutError, OSError))
+    return isinstance(exc, urllib.error.URLError) and isinstance(
+        exc.reason, (socket.gaierror, ConnectionRefusedError)
+    )
+
+
+def _urlopen_with_retry(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS,
+    sleep_fn: Callable[[float], None] | None = None,
+) -> tuple[int, bytes, dict[str, str]]:
+    """Execute ``urlopen`` with bounded retries on transient transport errors."""
+    method = req.get_method()
+    sleeper = sleep_fn if sleep_fn is not None else time.sleep
+    for attempt in range(len(retry_delays) + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+                return resp.status, resp.read(), resp_headers
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if attempt < len(retry_delays) and _is_retryable_transport_error(method, exc):
+                sleeper(retry_delays[attempt])
+                continue
+            raise
+    raise RuntimeError("unreachable retry loop termination")
+
+
 class RadicaleDAVClient:
     """Minimal stdlib CardDAV/CalDAV HTTP client using Basic authentication."""
 
@@ -734,9 +775,12 @@ class RadicaleDAVClient:
 
         req = urllib.request.Request(url, data=body, method=method, headers=req_headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout) as resp:
-                resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-                return resp.status, resp.read(), resp_headers
+            status, raw_bytes, resp_headers = _urlopen_with_retry(
+                req,
+                timeout=self.config.timeout,
+                retry_delays=self.config.retry_delays,
+            )
+            return status, raw_bytes, resp_headers
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace").strip()
             raise SyncError(f"{method} {url} failed with HTTP {exc.code}: {detail[:300]}") from exc

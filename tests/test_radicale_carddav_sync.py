@@ -5,14 +5,18 @@ from __future__ import annotations
 import datetime
 import http.server
 import importlib.util
+import io
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from urllib.parse import unquote
 from xml.sax.saxutils import escape
 
@@ -604,6 +608,73 @@ class MockDAVIntegrationTests(unittest.TestCase):
         self.assertEqual(data2["updated"], 0)
         self.assertEqual(data2["deleted"], 0)
         self.assertEqual([r[0] for r in self.state.requests], ["REPORT", "REPORT"])
+
+
+class TransportRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.config = sync.SyncConfig(
+            base_url="https://cal.home.konzi.dev",
+            username="radicale-sync",
+            password="sync-secret-password",
+            contacts_collection="konzi/kontakty",
+            target_collection="konzi/rocznice",
+            reminders=("-P6DT6H", "-PT6H"),
+            uid_prefix="konzi-carddav-sync-",
+            notify_bin="/nonexistent/notify",
+            notify_topic="alerts",
+            timeout=5.0,
+        )
+        self.client = sync.RadicaleDAVClient(self.config)
+
+    @staticmethod
+    def _mock_response(status: int, body: bytes, headers: dict[str, str] | None = None) -> mock.MagicMock:
+        resp = mock.MagicMock()
+        resp.status = status
+        resp.headers = headers or {}
+        resp.read.return_value = body
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        return resp
+
+    def test_transient_dns_error_recovers_on_third_attempt(self) -> None:
+        dns_err = urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+        ok_resp = self._mock_response(207, b'<D:multistatus xmlns:D="DAV:"/>')
+        with (
+            mock.patch.object(sync.urllib.request, "urlopen", side_effect=[dns_err, dns_err, ok_resp]) as m_open,
+            mock.patch.object(sync.time, "sleep") as m_sleep,
+        ):
+            resources = self.client.fetch_vcards()
+        self.assertEqual(resources, [])
+        self.assertEqual(m_open.call_count, 3)
+        self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [2.0, 5.0])
+
+    def test_persistent_dns_error_fails_closed(self) -> None:
+        dns_err = urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+        with (
+            mock.patch.object(sync.urllib.request, "urlopen", side_effect=[dns_err, dns_err, dns_err]) as m_open,
+            mock.patch.object(sync.time, "sleep") as m_sleep,
+        ):
+            with self.assertRaises(sync.SyncError):
+                self.client.fetch_vcards()
+        self.assertEqual(m_open.call_count, 3)
+        self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [2.0, 5.0])
+
+    def test_http_error_is_never_retried(self) -> None:
+        http_err = urllib.error.HTTPError(
+            url="https://cal.home.konzi.dev/konzi/kontakty/",
+            code=500,
+            msg="Internal Server Error",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b"server boom"),
+        )
+        with (
+            mock.patch.object(sync.urllib.request, "urlopen", side_effect=http_err) as m_open,
+            mock.patch.object(sync.time, "sleep") as m_sleep,
+        ):
+            with self.assertRaises(sync.SyncError):
+                self.client.fetch_vcards()
+        self.assertEqual(m_open.call_count, 1)
+        m_sleep.assert_not_called()
 
 
 if __name__ == "__main__":

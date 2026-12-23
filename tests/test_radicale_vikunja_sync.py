@@ -8,12 +8,15 @@ import http.server
 import importlib.util
 import io
 import json
+import socket
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from urllib.parse import parse_qs, unquote, urlparse
 from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
@@ -504,6 +507,104 @@ class MockServerIntegrationTests(unittest.TestCase):
             self.assertIn("ERROR:", err_out)
             self.assertNotIn("wrong-secret-leak-check", err_out)
             self.assertIn("<VIKUNJA_API_TOKEN>", err_out)
+
+
+class TransportRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.config = vsync.SyncConfig(
+            base_url="https://cal.home.konzi.dev",
+            username="radicale-sync",
+            password="sync-secret-password",
+            vikunja_base_url="https://tasks.home.konzi.dev",
+            vikunja_api_token="tk_secret_retry_token",
+            target_collection="konzi/7b519db8-5e3a-efed-b930-4e40dceb3a53",
+            uid_prefix="konzi-vikunja-sync-",
+            reminders=(),
+            default_tz="Europe/Warsaw",
+            notify_bin="/nonexistent/notify",
+            notify_topic="alerts",
+            timeout=5.0,
+        )
+        self.client = vsync.VikunjaSyncClient(self.config)
+
+    @staticmethod
+    def _mock_response(status: int, body: bytes, headers: dict[str, str] | None = None) -> mock.MagicMock:
+        resp = mock.MagicMock()
+        resp.status = status
+        resp.headers = headers or {}
+        resp.read.return_value = body
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        return resp
+
+    def test_transient_dns_error_recovers_on_third_attempt(self) -> None:
+        dns_err = urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+        ok_resp = self._mock_response(200, b"[]", {"X-Pagination-Total-Pages": "1"})
+        with (
+            mock.patch.object(vsync.urllib.request, "urlopen", side_effect=[dns_err, dns_err, ok_resp]) as m_open,
+            mock.patch.object(vsync.time, "sleep") as m_sleep,
+        ):
+            tasks = self.client.fetch_open_tasks()
+        self.assertEqual(tasks, [])
+        self.assertEqual(m_open.call_count, 3)
+        self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [2.0, 5.0])
+
+    def test_persistent_dns_error_fails_closed_with_secret_redaction(self) -> None:
+        dns_err = urllib.error.URLError(
+            socket.gaierror(-3, f"failed with {self.config.vikunja_api_token} and {self.config.password}")
+        )
+        with (
+            mock.patch.object(vsync.urllib.request, "urlopen", side_effect=[dns_err, dns_err, dns_err]) as m_open,
+            mock.patch.object(vsync.time, "sleep") as m_sleep,
+        ):
+            with self.assertRaises(vsync.SyncError) as ctx:
+                self.client.fetch_open_tasks()
+        self.assertEqual(m_open.call_count, 3)
+        self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [2.0, 5.0])
+        msg = str(ctx.exception)
+        self.assertNotIn(self.config.vikunja_api_token, msg)
+        self.assertNotIn(self.config.password, msg)
+        self.assertIn("<VIKUNJA_API_TOKEN>", msg)
+        self.assertIn("<RADICALE_SYNC_PASSWORD>", msg)
+
+    def test_http_error_is_never_retried(self) -> None:
+        http_err = urllib.error.HTTPError(
+            url="https://tasks.home.konzi.dev/api/v1/tasks",
+            code=500,
+            msg="Internal Server Error",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b"server boom"),
+        )
+        with (
+            mock.patch.object(vsync.urllib.request, "urlopen", side_effect=http_err) as m_open,
+            mock.patch.object(vsync.time, "sleep") as m_sleep,
+        ):
+            with self.assertRaises(vsync.SyncError):
+                self.client.fetch_open_tasks()
+        self.assertEqual(m_open.call_count, 1)
+        m_sleep.assert_not_called()
+
+    def test_put_retries_preconnect_dns_but_not_postconnect_timeout(self) -> None:
+        dns_err = urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+        ok_resp = self._mock_response(201, b"")
+        with (
+            mock.patch.object(vsync.urllib.request, "urlopen", side_effect=[dns_err, ok_resp]) as m_open,
+            mock.patch.object(vsync.time, "sleep") as m_sleep,
+        ):
+            self.client.put_event("konzi-vikunja-sync-task-1", "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", create=True)
+        self.assertEqual(m_open.call_count, 2)
+        self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [2.0])
+
+        with (
+            mock.patch.object(vsync.urllib.request, "urlopen", side_effect=TimeoutError("timed out")) as m_open,
+            mock.patch.object(vsync.time, "sleep") as m_sleep,
+        ):
+            with self.assertRaises(vsync.SyncError):
+                self.client.put_event(
+                    "konzi-vikunja-sync-task-2", "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", create=True
+                )
+        self.assertEqual(m_open.call_count, 1)
+        m_sleep.assert_not_called()
 
 
 if __name__ == "__main__":

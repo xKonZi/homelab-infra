@@ -21,13 +21,15 @@ import datetime
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -38,6 +40,7 @@ DEFAULT_REMINDERS = ""
 DEFAULT_TZ = "Europe/Warsaw"
 DEFAULT_NOTIFY_BIN = "/usr/local/bin/homelab-notify"
 DEFAULT_NOTIFY_TOPIC = "alerts"
+DEFAULT_RETRY_DELAYS: tuple[float, ...] = (2.0, 5.0)
 MAX_VIKUNJA_PAGES = 100
 VIKUNJA_PER_PAGE = 100
 
@@ -85,6 +88,7 @@ class SyncConfig:
     notify_bin: str
     notify_topic: str
     timeout: float = 20.0
+    retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS
 
 
 @dataclasses.dataclass(frozen=True)
@@ -655,6 +659,42 @@ def inspect_existing_event(
     )
 
 
+def _is_retryable_transport_error(method: str, exc: BaseException) -> bool:
+    """Return True if a transport failure is safe to retry for the HTTP method."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    if method.upper() in ("GET", "REPORT", "HEAD", "OPTIONS"):
+        return isinstance(exc, (urllib.error.URLError, TimeoutError, OSError))
+    return isinstance(exc, urllib.error.URLError) and isinstance(
+        exc.reason, (socket.gaierror, ConnectionRefusedError)
+    )
+
+
+def _urlopen_with_retry(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    retry_delays: tuple[float, ...] = DEFAULT_RETRY_DELAYS,
+    sleep_fn: Callable[[float], None] | None = None,
+) -> tuple[int, bytes, dict[str, str]]:
+    """Execute ``urlopen`` with bounded retries on transient transport errors."""
+    method = req.get_method()
+    sleeper = sleep_fn if sleep_fn is not None else time.sleep
+    for attempt in range(len(retry_delays) + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw_headers = {k.lower(): v for k, v in resp.headers.items()}
+                return resp.status, resp.read(), raw_headers
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if attempt < len(retry_delays) and _is_retryable_transport_error(method, exc):
+                sleeper(retry_delays[attempt])
+                continue
+            raise
+    raise RuntimeError("unreachable retry loop termination")
+
+
 class VikunjaSyncClient:
     """Minimal stdlib REST client for Vikunja and CalDAV client for Radicale."""
 
@@ -689,11 +729,14 @@ class VikunjaSyncClient:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout) as resp:
-                if resp.status < 200 or resp.status >= 300:
-                    raise SyncError(f"GET {url} returned unexpected HTTP {resp.status}")
-                raw_headers = {k.lower(): v for k, v in resp.headers.items()}
-                raw_body = resp.read().decode("utf-8", errors="replace")
+            status, raw_bytes, raw_headers = _urlopen_with_retry(
+                req,
+                timeout=self.config.timeout,
+                retry_delays=self.config.retry_delays,
+            )
+            if status < 200 or status >= 300:
+                raise SyncError(f"GET {url} returned unexpected HTTP {status}")
+            raw_body = raw_bytes.decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace").strip()
             safe_detail = redact_secrets(
@@ -768,8 +811,12 @@ class VikunjaSyncClient:
             req_headers.update(headers)
         req = urllib.request.Request(url, data=body, method=method, headers=req_headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout) as resp:
-                return resp.status, resp.read()
+            status, raw_bytes, _ = _urlopen_with_retry(
+                req,
+                timeout=self.config.timeout,
+                retry_delays=self.config.retry_delays,
+            )
+            return status, raw_bytes
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace").strip()
             safe_detail = redact_secrets(

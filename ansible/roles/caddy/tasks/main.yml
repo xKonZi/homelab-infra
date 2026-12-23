@@ -91,6 +91,17 @@
         mode: "0600"
       no_log: true
 
+    - name: Manage local /etc/hosts entries for Tier 1 Caddy hostnames
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} ANSIBLE MANAGED BLOCK (homelab-infra caddy local hosts)"
+        block: |
+          {{ ansible_facts[tailscale_interface]['ipv4']['address'] }} {{ caddy_local_hostnames | join(' ') }}
+        owner: root
+        group: root
+        mode: "0644"
+        state: "{{ 'present' if (caddy_local_hosts_enabled | bool and (caddy_local_hostnames | default([]) | length > 0)) else 'absent' }}"
+
     - name: Build and start Caddy reverse proxy stack
       community.docker.docker_compose_v2:
         project_src: "{{ caddy_stack_dir }}"
