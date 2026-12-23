@@ -211,6 +211,7 @@
         mode: "0600"
       no_log: true
       when:
+        - not ansible_check_mode
         - base_netplan_cloud_init_stat.stat.exists
         - not base_netplan_cloud_init_backup_stat.stat.exists
 
