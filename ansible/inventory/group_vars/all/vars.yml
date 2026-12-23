@@ -24,6 +24,16 @@ zram_compression_algorithm: zstd
 console_blank_seconds: 60
 disable_wifi_power_save: true
 
+# Wired-only Netplan networking on g580 (Cudy TR3000 LAN, disable cloud-init Wi-Fi override)
+base_netplan_managed: true
+base_netplan_lan_interface: enp1s0
+base_netplan_lan_route_metric: 100
+base_netplan_lan_config_path: /etc/netplan/60-cudy-lan.yaml
+base_netplan_cloud_init_config_path: /etc/netplan/50-cloud-init.yaml
+base_netplan_backup_dir: /etc/netplan-backup
+base_netplan_cloud_init_backup_path: "{{ base_netplan_backup_dir }}/50-cloud-init.yaml.disabled"
+base_cloud_init_disable_network_path: /etc/cloud/cloud.cfg.d/99-zz-disable-network-config.cfg
+
 # Network and Zero Trust SSH/UFW policy
 ssh_port: 22
 tailscale_interface: tailscale0

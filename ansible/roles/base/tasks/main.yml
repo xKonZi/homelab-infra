@@ -156,3 +156,75 @@
     name: unattended-upgrades
     enabled: true
     state: started
+
+- name: Configure wired-only Netplan networking and disable cloud-init override
+  when: base_netplan_managed | bool
+  block:
+    - name: Assert wired LAN interface has active IPv4 before enforcing wired-only Netplan
+      ansible.builtin.assert:
+        that:
+          - base_netplan_lan_interface in ansible_facts['interfaces']
+          - ((ansible_facts.get(base_netplan_lan_interface, {})).get('ipv4', {})).get('address') is defined
+        fail_msg: >-
+          Wired LAN interface '{{ base_netplan_lan_interface }}' must have an active IPv4
+          address before applying wired-only Netplan and removing legacy Wi-Fi configuration
+          (override with -e base_netplan_managed=false if needed).
+
+    - name: Disable cloud-init network configuration persistence
+      ansible.builtin.copy:
+        dest: "{{ base_cloud_init_disable_network_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (homelab-infra, role: base)
+          network:
+            config: disabled
+
+    - name: Check whether legacy cloud-init Netplan file exists
+      ansible.builtin.stat:
+        path: "{{ base_netplan_cloud_init_config_path }}"
+      check_mode: false
+      register: base_netplan_cloud_init_stat
+
+    - name: Check whether offline Netplan Wi-Fi backup already exists
+      ansible.builtin.stat:
+        path: "{{ base_netplan_cloud_init_backup_path }}"
+      check_mode: false
+      register: base_netplan_cloud_init_backup_stat
+
+    - name: Ensure offline Netplan backup directory exists
+      ansible.builtin.file:
+        path: "{{ base_netplan_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Preserve offline backup of legacy cloud-init Wi-Fi Netplan file
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ base_netplan_cloud_init_config_path }}"
+        dest: "{{ base_netplan_cloud_init_backup_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      when:
+        - base_netplan_cloud_init_stat.stat.exists
+        - not base_netplan_cloud_init_backup_stat.stat.exists
+
+    - name: Deploy declarative wired-only Netplan configuration
+      ansible.builtin.template:
+        src: 60-cudy-lan.yaml.j2
+        dest: "{{ base_netplan_lan_config_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Apply netplan configuration
+
+    - name: Remove legacy cloud-init Wi-Fi Netplan file
+      ansible.builtin.file:
+        path: "{{ base_netplan_cloud_init_config_path }}"
+        state: absent
+      notify: Apply netplan configuration

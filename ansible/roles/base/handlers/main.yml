@@ -20,3 +20,19 @@
     name: systemd-zram-setup@zram0.service
     state: started
   listen: Reload systemd and start zram
+
+- name: Validate netplan configuration
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/netplan
+      - generate
+  changed_when: false
+  listen: Apply netplan configuration
+
+- name: Apply netplan configuration
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/netplan
+      - apply
+  changed_when: true
+  listen: Apply netplan configuration

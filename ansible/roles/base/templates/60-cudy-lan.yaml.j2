@@ -1,0 +1,13 @@
+# Managed by Ansible (homelab-infra, role: base)
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    {{ base_netplan_lan_interface }}:
+      dhcp4: true
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      optional: true
+      dhcp4-overrides:
+        route-metric: {{ base_netplan_lan_route_metric }}
