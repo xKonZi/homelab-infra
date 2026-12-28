@@ -1,0 +1,138 @@
+services:
+  firefly-db:
+    image: postgres:17.12-alpine
+    container_name: firefly-db
+    restart: unless-stopped
+    user: "70:70"
+    init: true
+    mem_limit: 256m
+    shm_size: 128m
+    read_only: true
+    tmpfs:
+      - /run/postgresql:uid=70,gid=70,mode=0755
+      - /tmp:uid=70,gid=70,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=Europe/Warsaw
+      - POSTGRES_DB=firefly
+      - POSTGRES_USER=firefly
+      - POSTGRES_PASSWORD=${FIREFLY_DB_PASSWORD:?FIREFLY_DB_PASSWORD must be set}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U firefly -d firefly"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - firefly_internal
+
+  firefly:
+    image: fireflyiii/core:version-6.7.24
+    container_name: firefly
+    restart: unless-stopped
+    stop_signal: SIGINT
+    user: "33:33"
+    mem_limit: 512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      firefly-db:
+        condition: service_healthy
+    environment:
+      - TZ=Europe/Warsaw
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - APP_URL=https://budget.home.konzi.dev
+      - APP_KEY=${FIREFLY_APP_KEY:?FIREFLY_APP_KEY must be set}
+      - SITE_OWNER=${FIREFLY_SITE_OWNER:-admin@home.konzi.dev}
+      - DEFAULT_LANGUAGE=pl_PL
+      - DEFAULT_LOCALE=pl_PL
+      - TRUSTED_PROXIES=**
+      - COOKIE_SECURE=true
+      - COOKIE_SAMESITE=lax
+      - LOG_CHANNEL=stdout
+      - APP_LOG_LEVEL=notice
+      - AUDIT_LOG_LEVEL=emergency
+      - DB_CONNECTION=pgsql
+      - DB_HOST=firefly-db
+      - DB_PORT=5432
+      - DB_DATABASE=firefly
+      - DB_USERNAME=firefly
+      - DB_PASSWORD=${FIREFLY_DB_PASSWORD:?FIREFLY_DB_PASSWORD must be set}
+      - PGSQL_SCHEMA=public
+      - MAIL_MAILER=log
+      - SEND_ERROR_MESSAGE=false
+      - AUTHENTICATION_GUARD=web
+      - STATIC_CRON_TOKEN=${FIREFLY_STATIC_CRON_TOKEN:?FIREFLY_STATIC_CRON_TOKEN must be set}
+    volumes:
+      - ./upload:/var/www/html/storage/upload
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+    networks:
+      - proxy
+      - firefly_internal
+
+  firefly-importer:
+    image: fireflyiii/data-importer:version-2.3.12
+    container_name: firefly-importer
+    restart: unless-stopped
+    stop_signal: SIGINT
+    user: "33:33"
+    mem_limit: 256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      firefly:
+        condition: service_healthy
+    environment:
+      - TZ=Europe/Warsaw
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - LOG_CHANNEL=stdout
+      - LOG_LEVEL=notice
+      - LOG_RETURN_JSON=false
+      - TRUSTED_PROXIES=**
+      - EXPECT_SECURE_URL=true
+      - FIREFLY_III_URL=http://firefly:8080
+      - VANITY_URL=https://budget.home.konzi.dev
+      - FALLBACK_LOCALE=pl_PL
+      - IGNORE_DUPLICATE_ERRORS=true
+      - VERIFY_TLS_SECURITY=true
+      - CAN_POST_AUTOIMPORT=true
+      - CAN_POST_FILES=false
+      - IMPORT_DIR_ALLOWLIST=/import
+      - AUTO_IMPORT_SECRET=${FIREFLY_AUTO_IMPORT_SECRET:?FIREFLY_AUTO_IMPORT_SECRET must be set}
+      - FIREFLY_III_ACCESS_TOKEN=${FIREFLY_IMPORTER_ACCESS_TOKEN:-}
+      - ENABLE_BANKING_APP_ID=${FIREFLY_ENABLE_BANKING_APP_ID:-}
+      - ENABLE_BANKING_PRIVATE_KEY=${FIREFLY_ENABLE_BANKING_PRIVATE_KEY:-}
+    volumes:
+      - ./import:/import
+      - ./secrets:/run/secrets/firefly:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 45s
+    networks:
+      - proxy
+      - firefly_internal
+
+networks:
+  proxy:
+    external: true
+  firefly_internal:
+    internal: true

@@ -32,6 +32,7 @@ Projekt stanowi fundament infrastruktury **Etapów W0–W1** pod lekkie usługi 
 | **Powiadomienia (W2.2)** | `ntfy` (`binwiederhier/ntfy:v2.38.3`, non-root, `read_only`, `deny-all`, za `ntfy.home.konzi.dev`), 3 tematy (`alerts`, `jobs`, `reminders`), wspólny nadajnik `homelab-notify`, alerty z odwołaniami (*recovery*) dla `Restic`, `UPS Guard` (histereza `5/5 min`), `homelab-healthcheck` oraz przypominajka `Weekly Reflect` (`20:00`) |
 | **Kalendarz i kontakty (W2.3)** | `Radicale` (`tomsquest/docker-radicale:3.9.3.1`, non-root `1000:1000`, `read_only`, `cap_drop: ALL`, `mem_limit: 128m`, za `cal.home.konzi.dev` + przekierowania `/.well-known`), autoryzacja `htpasswd + bcrypt` (`radicale_users` w `SOPS`), least-privilege ACL `from_file` (`owner_only` dla `konzi` + wąskie konto serwisowe `radicale-sync`), trzy 0-tokenowe timery `systemd` (`radicale-carddav-sync`, `radicale-wsiz-sync`, `radicale-vikunja-sync`), płaskie pliki pod `/srv` objęte backupem Restic |
 | **Zadania (W2.4)** | `Vikunja` (`vikunja/vikunja:2.8.0`) + `postgres:17.12-alpine` (`read_only`, `cap_drop: ALL`, odizolowana sieć `vikunja_internal`, za `tasks.home.konzi.dev`), Model 1 Sub15 (bez rejestracji, bez CalDAV, bez SMTP), logiczny zrzut `pg_dump` przez hak `/etc/restic/pre-backup.d/10-vikunja-pg-dump.sh` |
+| **Budżet (`life/budget`)** | `Firefly III` (`fireflyiii/core:version-6.7.24`) + `postgres:17.12-alpine` (`read_only`, `cap_drop: ALL`, odizolowana sieć `firefly_internal`, za `budget.home.konzi.dev`) + `Data Importer` (`fireflyiii/data-importer:version-2.3.12`, za `import.home.konzi.dev`), logiczny zrzut `pg_dump` przez hak `/etc/restic/pre-backup.d/20-firefly-pg-dump.sh`, 0-tokenowy runner `firefly-jobs` (`firefly-cron.timer`, `firefly-autoimport.timer`) z monitoringiem wygasania zgód PSD2 / Enable Banking na `ntfy` |
 | **Control Plane REST API (Etap 0)** | `homelab-api` (Python stdlib na gnieździe Unix `/run/homelab-api/api.sock`, izolowany użytkownik `homelab-api`, limit `64M` RAM, bez otwartych portów TCP), za `api.home.konzi.dev` i wewnętrznym mostem Caddy `8081`; autoryzacja Bearer, status `g580` (RAM, dyski, UPS, lustro healthchecka Restic/Hub), telemetria tokenów i quoty Antigravity (`GET /v1/tokens`, bez treści promptów), lista urządzeń z `tailscale status --json`, WoL dla Arch PC z trybem szybkim pod zegarek + powiadomieniem zwrotnym `ntfy` |
 | **Dashboard (Etap 0)** | `Homepage` (`ghcr.io/gethomepage/homepage:v2.10.0`, non-root `1000:1000`, `read_only`, `cap_drop: ALL`, `mem_limit: 256m`, bez `docker.sock`), za `pulse.home.konzi.dev`; kontrolki sprzętu z `homelab-api`, karta **AI / Antigravity** (tokeny `5h`/`24h`, cache `7d`, quota), statusy HTTP usług oraz natywny widget `Vikunja` v2 |
 
@@ -46,6 +47,8 @@ Wszystkie usługi prywatne działają wyłącznie po **Tailscale** za wspólnym 
 | `ntfy.home.konzi.dev` | Powiadomienia push | `ntfy` (`stacks/ntfy`) | Produkcja (W2.2) |
 | `cal.home.konzi.dev` | Kalendarz CalDAV i kontakty CardDAV | `Radicale` (`stacks/radicale`) | Produkcja (W2.3) |
 | `tasks.home.konzi.dev` | Zadania i terminy | `Vikunja` (`stacks/vikunja`) | Produkcja (W2.4) |
+| `budget.home.konzi.dev` | Budżet osobisty i API dla Waterfly III | `Firefly III` (`stacks/firefly`) | Gałąź `feat/firefly-iii` |
+| `import.home.konzi.dev` | Import transakcji (Enable Banking / CSV) | `Firefly III Data Importer` (`stacks/firefly`) | Gałąź `feat/firefly-iii` |
 | `api.home.konzi.dev` | Centralne REST API sterowania i statusu | `homelab-api` (`systemd` + Unix socket) | Etap 0 (`homelab_api`) |
 | `pulse.home.konzi.dev` | Ekran startowy / dashboard homelabu | `Homepage` (`stacks/homepage`) | Etap 0 (`homepage`) |
 | `status.home.konzi.dev` | Lekki endpoint testowy / rezerwa pod monitoring | `00-status.caddy` (rezerwa np. pod `Uptime Kuma`) | Zaślepka TLS |
@@ -65,6 +68,7 @@ homelab-infra/
 │   ├── w1-verification-checklist.md     # Testy odbiorcze Etapu W1
 │   ├── w1-audit-report.md               # Raport z 7-dniowego audytu workflowu W1 (GO dla W2)
 │   ├── w2-4-vikunja-runbook.md          # Wdrożenie, weryfikacja i konfiguracja Sub15 dla Vikunji (W2.4)
+│   ├── firefly-iii-runbook.md           # Wdrożenie Firefly III, Data Importer, Enable Banking i backupów
 │   ├── w2-stage0-control-plane-runbook.md # Wdrożenie i testy Etapu 0 (homelab-api + Homepage)
 │   └── w2-sub15-ergonomics.md           # Blueprint ergonomii Sub15 dla Radicale, CardDAV i Vikunji
 ├── ansible/
@@ -89,6 +93,7 @@ homelab-infra/
 │       ├── agent_host/
 │       ├── backup/
 │       ├── caddy/
+│       ├── firefly/
 │       ├── homelab_api/
 │       ├── homepage/
 │       ├── ntfy/
@@ -107,7 +112,11 @@ homelab-infra/
     │       ├── 20-radicale.caddy
     │       ├── 30-vikunja.caddy
     │       ├── 40-homelab-api.caddy
-    │       └── 50-homepage.caddy
+    │       ├── 50-homepage.caddy
+    │       └── 60-firefly.caddy
+    ├── firefly/                         # Budżet: Firefly III + PostgreSQL 17 + Data Importer
+    │   ├── compose.yml
+    │   └── .env.example
     ├── homepage/                        # Etap 0: Dashboard KonZi Pulse (pulse.home.konzi.dev)
     │   ├── compose.yml
     │   └── .env.example
@@ -149,4 +158,4 @@ homelab-infra/
 ## Autorstwo
 
 - **KonZi (`Konrad`)**: architektura systemu (W0–W2, ADR-012), decyzje projektowe (LVM bez LUKS, Zero Trust na `tailscale0`, dwufazowy bootstrap, strategia backupów i haków pre-backup, headless host agentowy 24/7, 3 Tiery sieciowe, kontrakt powiadomień W2.2, Model 1 Sub15 oraz specyfikacje W2.3 i W2.4), ręczna implementacja zmian w Ansible (W1) i konfiguracji Cloudflare DNS/API + SOPS oraz plików stosów `stacks/caddy/` (W2.1) i `stacks/ntfy/` (W2.2), przeglądy kodu, wdrożenie na sprzęcie i pełne testy odbiorcze.
-- **Antigravity**: wygenerowanie struktury bazowych ról W0, współprojektowanie architektury W1–W2, zadań/handlerów ról `agent_host`, `caddy`, `ntfy`, `radicale` i `vikunja`, rozszerzenia roli `backup` o haki pre-backup, drop-inu `wait-tailscale`, reguł UFW, integracji alertów W1 (`Restic`, `UPS Guard`, `healthcheck`, przypominajka `Weekly Reflect`), plików stosów `stacks/radicale/` (W2.3) i `stacks/vikunja/` (W2.4) + snippetów Caddy oraz dokumentacji roboczej pod nadzorem i według specyfikacji KonZiego.
+- **Antigravity**: wygenerowanie struktury bazowych ról W0, współprojektowanie architektury W1–W2, zadań/handlerów ról `agent_host`, `caddy`, `ntfy`, `radicale`, `vikunja` i `firefly`, rozszerzenia roli `backup` o haki pre-backup, drop-inu `wait-tailscale`, reguł UFW, integracji alertów W1 (`Restic`, `UPS Guard`, `healthcheck`, przypominajka `Weekly Reflect`), skryptu `firefly-jobs`, plików stosów `stacks/radicale/` (W2.3), `stacks/vikunja/` (W2.4) i `stacks/firefly/` + snippetów Caddy oraz dokumentacji roboczej pod nadzorem i według specyfikacji KonZiego.

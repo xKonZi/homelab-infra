@@ -183,6 +183,8 @@ caddy_local_hostnames:
   - tasks.home.konzi.dev
   - api.home.konzi.dev
   - pulse.home.konzi.dev
+  - budget.home.konzi.dev
+  - import.home.konzi.dev
 
 # Push notifications — ntfy (Stage W2.2, ADR-012)
 ntfy_enabled: true
@@ -253,6 +255,33 @@ vikunja_pg_system_user: postgres-alpine
 vikunja_pg_system_group: postgres-alpine
 vikunja_pg_uid: 70
 vikunja_pg_gid: 70
+
+# Personal finance — Firefly III + PostgreSQL 17 + Data Importer (life/budget)
+firefly_enabled: true
+firefly_stack_dir: /srv/stacks/firefly
+firefly_local_stack_dir: "{{ playbook_dir }}/../../stacks/firefly"
+firefly_caddy_snippet_src: "{{ caddy_local_stack_dir }}/conf.d/60-firefly.caddy"
+firefly_caddy_snippet_dest: "{{ caddy_stack_dir }}/conf.d/60-firefly.caddy"
+firefly_base_url: "https://budget.home.konzi.dev"
+firefly_importer_base_url: "https://import.home.konzi.dev"
+firefly_site_owner: "admin@home.konzi.dev"
+firefly_db_name: firefly
+firefly_db_user: firefly
+firefly_db_container_name: firefly-db
+firefly_pg_dump_hook_path: "{{ backup_pre_hooks_dir }}/20-firefly-pg-dump.sh"
+firefly_pg_dump_file: "{{ backup_postgres_dump_dir }}/firefly.sql"
+firefly_pg_system_user: postgres-alpine
+firefly_pg_system_group: postgres-alpine
+firefly_pg_uid: 70
+firefly_pg_gid: 70
+firefly_jobs_enabled: true
+firefly_jobs_script_path: /usr/local/bin/firefly-jobs
+firefly_jobs_env_dir: /etc/firefly-jobs
+firefly_jobs_env_path: /etc/firefly-jobs/env
+firefly_jobs_state_dir: /var/lib/firefly-jobs
+firefly_cron_schedule: "*-*-* 03:00:00"
+firefly_autoimport_schedule: "*-*-* 08,20:00:00"
+firefly_psd2_warn_days: 7
 
 # Homelab REST API (Stage 0, api.home.konzi.dev)
 homelab_api_enabled: true

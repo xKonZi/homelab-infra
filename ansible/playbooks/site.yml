@@ -86,6 +86,9 @@
     - role: vikunja
       tags:
         - vikunja
+    - role: firefly
+      tags:
+        - firefly
     - role: homepage
       tags:
         - homepage

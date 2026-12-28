@@ -1,0 +1,18 @@
+# Managed by Ansible (homelab-infra, role: firefly)
+[Unit]
+Description=Run Firefly III Data Importer Autoimport and PSD2 Consent Check
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User={{ admin_user }}
+Group={{ admin_user }}
+ExecStart={{ firefly_jobs_script_path }} autoimport --notify-on-error
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ firefly_jobs_state_dir }}
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

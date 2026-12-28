@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab-infra, role: firefly)
+[Unit]
+Description=Run Firefly III Cron Endpoint Daily
+
+[Timer]
+OnCalendar={{ firefly_cron_schedule }}
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

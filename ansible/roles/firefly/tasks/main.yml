@@ -1,0 +1,296 @@
+---
+- name: Deploy Firefly III, PostgreSQL 17, Data Importer, and host jobs
+  when: firefly_enabled | bool
+  block:
+    - name: Validate required Firefly III secrets are configured
+      ansible.builtin.assert:
+        that:
+          - firefly_db_password is defined
+          - firefly_db_password is string
+          - firefly_db_password | length >= 32
+          - firefly_db_password != "CHANGE_ME_FIREFLY_DB_PASSWORD_HEX32"
+          - ('"' not in firefly_db_password)
+          - ('\n' not in firefly_db_password)
+          - firefly_app_key is defined
+          - firefly_app_key is string
+          - firefly_app_key | length == 32
+          - firefly_app_key != "CHANGE_ME_FIREFLY_APP_KEY_32CHRS"
+          - ('"' not in firefly_app_key)
+          - ('\n' not in firefly_app_key)
+          - firefly_static_cron_token is defined
+          - firefly_static_cron_token is string
+          - firefly_static_cron_token | length == 32
+          - firefly_static_cron_token != "CHANGE_ME_FIREFLY_CRON_32CHARS_X"
+          - ('"' not in firefly_static_cron_token)
+          - ('\n' not in firefly_static_cron_token)
+          - firefly_auto_import_secret is defined
+          - firefly_auto_import_secret is string
+          - firefly_auto_import_secret | length >= 16
+          - firefly_auto_import_secret != "CHANGE_ME_FIREFLY_AUTO_IMPORT_SECRET"
+          - ('"' not in firefly_auto_import_secret)
+          - ('\n' not in firefly_auto_import_secret)
+        quiet: true
+        fail_msg: >-
+          Required Firefly III secrets are missing, invalid length, or still use placeholders.
+          Define firefly_db_password (>= 32 chars), firefly_app_key (exactly 32 chars),
+          firefly_static_cron_token (exactly 32 chars), and firefly_auto_import_secret (>= 16 chars)
+          in '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          (or pass --skip-tags firefly).
+      no_log: true
+
+    - name: Validate optional Firefly III Data Importer secrets when provided
+      ansible.builtin.assert:
+        that:
+          - >-
+            (firefly_importer_access_token | default('')) | length == 0
+            or (
+              firefly_importer_access_token is string
+              and firefly_importer_access_token != "CHANGE_ME_FIREFLY_IMPORTER_PAT"
+              and '"' not in firefly_importer_access_token
+              and '\n' not in firefly_importer_access_token
+            )
+          - >-
+            (firefly_enable_banking_app_id | default('')) | length == 0
+            or (
+              firefly_enable_banking_app_id is string
+              and firefly_enable_banking_app_id != "CHANGE_ME_ENABLE_BANKING_APP_ID"
+              and '"' not in firefly_enable_banking_app_id
+              and '\n' not in firefly_enable_banking_app_id
+            )
+        quiet: true
+        fail_msg: >-
+          Optional Firefly III Importer secrets contain placeholder values, quotes, or newlines.
+          Verify firefly_importer_access_token and firefly_enable_banking_app_id in
+          '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'.
+      no_log: true
+
+    - name: Check if Firefly compose.yml is already deployed on host
+      ansible.builtin.stat:
+        path: "{{ firefly_stack_dir }}/compose.yml"
+      register: firefly_compose_file_stat
+      check_mode: false
+
+    - name: Check if Caddy compose.yml is deployed on host
+      ansible.builtin.stat:
+        path: "{{ caddy_stack_dir }}/compose.yml"
+      register: firefly_caddy_compose_file_stat
+      check_mode: false
+
+    - name: Check if Firefly systemd timers are already deployed on host
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/systemd/system/firefly-cron.timer
+        - /etc/systemd/system/firefly-autoimport.timer
+      register: firefly_timer_stats
+      check_mode: false
+
+    - name: Ensure base stack directories exist for Firefly III
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0755"
+      loop:
+        - /srv/stacks
+        - "{{ firefly_stack_dir }}"
+
+    - name: Ensure Firefly III upload directory exists for www-data
+      ansible.builtin.file:
+        path: "{{ firefly_stack_dir }}/upload"
+        state: directory
+        owner: www-data
+        group: www-data
+        mode: "0700"
+
+    - name: Ensure Firefly III Data Importer directory exists
+      ansible.builtin.file:
+        path: "{{ firefly_stack_dir }}/import"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: www-data
+        mode: "2770"
+
+    - name: Ensure Firefly III secrets directory exists
+      ansible.builtin.file:
+        path: "{{ firefly_stack_dir }}/secrets"
+        state: directory
+        owner: root
+        group: www-data
+        mode: "0750"
+
+    - name: Ensure dedicated system group exists for Alpine PostgreSQL containers (GID 70)
+      ansible.builtin.group:
+        name: "{{ firefly_pg_system_group }}"
+        gid: "{{ firefly_pg_gid }}"
+        system: true
+        state: present
+
+    - name: Ensure dedicated system user exists for Alpine PostgreSQL containers (UID 70)
+      ansible.builtin.user:
+        name: "{{ firefly_pg_system_user }}"
+        uid: "{{ firefly_pg_uid }}"
+        group: "{{ firefly_pg_system_group }}"
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+        comment: "Container runtime UID/GID 70 for Alpine PostgreSQL stacks"
+        state: present
+
+    - name: Ensure Firefly PostgreSQL data directory exists with postgres UID/GID 70
+      ansible.builtin.file:
+        path: "{{ firefly_stack_dir }}/pgdata"
+        state: directory
+        owner: "{{ firefly_pg_system_user }}"
+        group: "{{ firefly_pg_system_group }}"
+        mode: "0700"
+
+    - name: Deploy optional Enable Banking private key PEM when configured
+      ansible.builtin.copy:
+        content: "{{ firefly_enable_banking_private_key | trim }}\n"
+        dest: "{{ firefly_stack_dir }}/secrets/enable_banking.pem"
+        owner: root
+        group: www-data
+        mode: "0640"
+      when:
+        - (firefly_enable_banking_private_key | default('') | trim | length) > 0
+        - (firefly_enable_banking_private_key | default('') | trim) != "CHANGE_ME_ENABLE_BANKING_PRIVATE_KEY_PEM"
+      no_log: true
+      notify: Recreate firefly-importer container
+
+    - name: Remove Enable Banking private key PEM when not configured
+      ansible.builtin.file:
+        path: "{{ firefly_stack_dir }}/secrets/enable_banking.pem"
+        state: absent
+      when: >-
+        (firefly_enable_banking_private_key | default('') | trim | length) == 0
+        or (firefly_enable_banking_private_key | default('') | trim) == "CHANGE_ME_ENABLE_BANKING_PRIVATE_KEY_PEM"
+      notify: Recreate firefly-importer container
+
+    - name: Deploy Firefly III Docker Compose manifest
+      ansible.builtin.copy:
+        src: "{{ firefly_local_stack_dir }}/compose.yml"
+        dest: "{{ firefly_stack_dir }}/compose.yml"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+
+    - name: Render Firefly III environment file with secrets
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ firefly_stack_dir }}/.env"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Ensure pre-backup hooks and PostgreSQL dump directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - path: "{{ backup_pre_hooks_dir }}"
+          mode: "0750"
+        - path: "{{ backup_postgres_dump_dir }}"
+          mode: "0700"
+      when: backup_enabled | bool
+
+    - name: Deploy Firefly III PostgreSQL logical pre-backup dump hook
+      ansible.builtin.template:
+        src: pg-dump-firefly.sh.j2
+        dest: "{{ firefly_pg_dump_hook_path }}"
+        owner: root
+        group: root
+        mode: "0750"
+      when: backup_enabled | bool
+
+    - name: Start Firefly III, PostgreSQL 17, and Data Importer stack
+      community.docker.docker_compose_v2:
+        project_src: "{{ firefly_stack_dir }}"
+        pull: missing
+        state: present
+      when: not ansible_check_mode or firefly_compose_file_stat.stat.exists
+
+    - name: Deploy Caddy reverse proxy snippet for Firefly III
+      ansible.builtin.copy:
+        src: "{{ firefly_caddy_snippet_src }}"
+        dest: "{{ firefly_caddy_snippet_dest }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      when: caddy_enabled | bool
+      notify: Reload Caddy for firefly
+
+    - name: Deploy host-side 0-token Firefly III cron and autoimport jobs
+      when: firefly_jobs_enabled | bool
+      block:
+        - name: Ensure Firefly jobs environment directory exists
+          ansible.builtin.file:
+            path: "{{ firefly_jobs_env_dir }}"
+            state: directory
+            owner: root
+            group: "{{ admin_user }}"
+            mode: "0750"
+
+        - name: Ensure Firefly jobs state directory exists
+          ansible.builtin.file:
+            path: "{{ firefly_jobs_state_dir }}"
+            state: directory
+            owner: "{{ admin_user }}"
+            group: "{{ admin_user }}"
+            mode: "0750"
+
+        - name: Render Firefly jobs environment file
+          ansible.builtin.template:
+            src: firefly-jobs-env.j2
+            dest: "{{ firefly_jobs_env_path }}"
+            owner: root
+            group: "{{ admin_user }}"
+            mode: "0640"
+          no_log: true
+
+        - name: Deploy Firefly jobs runner script
+          ansible.builtin.copy:
+            src: firefly-jobs.py
+            dest: "{{ firefly_jobs_script_path }}"
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Deploy systemd service and timer units for Firefly III jobs
+          ansible.builtin.template:
+            src: "{{ item.src }}"
+            dest: "/etc/systemd/system/{{ item.dest }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop:
+            - src: firefly-cron.service.j2
+              dest: firefly-cron.service
+            - src: firefly-cron.timer.j2
+              dest: firefly-cron.timer
+            - src: firefly-autoimport.service.j2
+              dest: firefly-autoimport.service
+            - src: firefly-autoimport.timer.j2
+              dest: firefly-autoimport.timer
+          notify: Reload systemd for firefly
+
+        - name: Enable and start Firefly III cron systemd timer
+          ansible.builtin.systemd_service:
+            name: firefly-cron.timer
+            daemon_reload: true
+            enabled: true
+            state: started
+          when: not ansible_check_mode or firefly_timer_stats.results[0].stat.exists
+
+        - name: Enable and start Firefly III autoimport systemd timer
+          ansible.builtin.systemd_service:
+            name: firefly-autoimport.timer
+            daemon_reload: true
+            enabled: true
+            state: started
+          when: not ansible_check_mode or firefly_timer_stats.results[1].stat.exists
