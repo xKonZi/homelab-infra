@@ -1,6 +1,6 @@
 # Runbook: Firefly III + firefly-receipts (Model Live)
 
-- **Warstwa / Repo:** `homelab-infra` (gałąź `feat/firefly-iii`)
+- **Warstwa / Repo:** `homelab-infra` (gałąź `main`)
 - **Host / Zakres:** `g580` (`budget.home.konzi.dev`, `receipts.home.konzi.dev`)
 - **Autorstwo:** Koncepcja i weryfikacja: **KonZi** | Implementacja / dokumentacja: **Antigravity**
 
@@ -9,7 +9,7 @@
 Stos wdraża prywatną domenę budżetową **life/budget** w zatwierdzonym **Modelu Live** (Etap 1 + Etap 2 razem, bez **Data Importera** i bez **Enable Banking**):
 
 - **Firefly III** (`fireflyiii/core:version-6.7.24`) + dedykowany **PostgreSQL 17** (`postgres:17.12-alpine`, izolowana sieć `firefly_internal`) za `https://budget.home.konzi.dev`.
-- **firefly-receipts** (FastAPI + PostgreSQL 17 + Pillow + mini-UI **Lookout Twilight**) za `https://receipts.home.konzi.dev` — OCR paragonów przez **Gemini API Free Tier**, walidacja sumy, 1-klik **ntfy** dla paragonów solo oraz kafelki podziału na 3 osoby z księgowaniem *Withdrawal + Transfer* i skompresowanym załącznikiem JPEG. Osobna baza `firefly_receipts` i odizolowana rola w istniejącym kontenerze `firefly-db` (bez prawa `CONNECT` do bazy `firefly`).
+- **firefly-receipts** (FastAPI + PostgreSQL 17 + Pillow + mini-UI **Lookout Twilight**) za `https://receipts.home.konzi.dev` — OCR paragonów przez **Gemini API Free Tier** (`gemini-3.5-flash-lite` z automatycznym ~60 s retry i modelami zapasowymi `gemini-3.1-flash-lite` oraz `gemini-flash-lite-latest`), walidacja sumy, 1-klik **ntfy** dla paragonów solo oraz kafelki podziału na 3 osoby z księgowaniem *Withdrawal + Transfer* i skompresowanym załącznikiem JPEG. Osobna baza `firefly_receipts` i odizolowana rola w istniejącym kontenerze `firefly-db` (bez prawa `CONNECT` do bazy `firefly`).
 - **Backup 3-2-1:** atomowe zrzuty logiczne `pg_dump` obu baz realizowane przez hak `/etc/restic/pre-backup.d/20-firefly-pg-dump.sh` do `/srv/backups/postgres/firefly.sql` oraz `/srv/backups/postgres/firefly-receipts.sql` (katalog tymczasowy `pending/` wykluczony z Restic).
 - **Cron dzienny:** hostowy timer `firefly-cron.timer` (`03:00`) uruchamiający 0-tokenowy runner `/usr/local/bin/firefly-jobs cron --notify-on-error` z retry transportowym i alertami/recovery na `ntfy`.
 
@@ -101,7 +101,7 @@ Zacommituj i wypchnij zmianę w prywatnym repo `~/ops` po sprawdzeniu `git statu
 
 ```bash
 cd ~/projects/homelab-infra
-git fetch origin && git checkout feat/firefly-iii && git pull --ff-only
+git fetch origin && git checkout main && git pull --ff-only
 cd ansible
 ansible-lint --offline --profile production
 ansible-playbook playbooks/site.yml --tags backup,caddy,firefly --check --diff -K
@@ -144,13 +144,13 @@ ansible-playbook playbooks/site.yml --tags backup,caddy,firefly -K   # test idem
 - [ ] Test E2E na `S22+` po uzupełnieniu klucza Gemini i PAT Firefly:
   - 1 paragon solo (zdjęcie przez kafelek **HTTP Shortcuts** → powiadomienie **ntfy** → 1-klik **Zatwierdź** → *Withdrawal* + załącznik JPEG w Firefly III),
   - 1 paragon wspólny (korekta/podział kafelkami w mini-UI → *Withdrawal* + *Transfer → Należności (Settle Up)* + kopia podsumowania).
-- [ ] Po zaliczeniu testów scal `feat/firefly-iii` do `main` (`--ff-only`) i usuń gałąź roboczą.
+- [ ] Zweryfikowano wdrożenie i testy E2E na gałęzi `main` (dane testowe wyczyszczone przed startem `2027-01-01`).
 
 ## 5. Konfiguracja Dzień 1 (po wdrożeniu)
 
-1. Otwórz `https://budget.home.konzi.dev`, utwórz konto główne, zapisz je w Bitwardenie (`Firefly III (g580)`) i skonfiguruj 6 kont zasobów, 5 źródeł przychodów, 14 kategorii i 6 Bills (bez **Recurring Transactions**) zgodnie z `~/life/budget/START-2027.md`.
+1. Otwórz `https://budget.home.konzi.dev`, utwórz konto główne, zapisz je w Bitwardenie (`Firefly III (g580)`) i skonfiguruj 6 kont zasobów, 5 źródeł przychodów, 14 kategorii i 8 Bills (bez **Recurring Transactions**) zgodnie z `~/life/budget/START-2027.md`.
 2. W **Opcje → Profil → OAuth / Dostęp zdalny** utwórz dwa osobne tokeny **Personal Access Token**:
-   - jeden dla **Waterfly III** na `S22+` (z włączonym **Notification Listenerem** wyłącznie dla **PeoPay / Portfel Google**),
+   - jeden dla **Waterfly III** na `S22+` (nasłuch **Notification Listener** wyłącznie dla **PeoPay**, bez **Portfela Google** — tryb do praktycznej oceny po starcie),
    - drugi jako `firefly_receipts_firefly_token` w `g580.sops.yml` (oraz w Bitwardenie).
 3. Po dopisaniu `firefly_receipts_gemini_api_key`, `firefly_receipts_firefly_token` i `firefly_receipts_participants` w `g580.sops.yml` uruchom ponownie `ansible-playbook playbooks/site.yml --tags firefly -K`.
 4. Na `S22+` skonfiguruj 1-klikowy kafelek **HTTP Shortcuts**:
