@@ -104,9 +104,9 @@ cd ~/projects/homelab-infra
 git fetch origin && git checkout feat/firefly-iii && git pull --ff-only
 cd ansible
 ansible-lint --offline --profile production
-ansible-playbook playbooks/site.yml --tags caddy,firefly --check --diff -K
-ansible-playbook playbooks/site.yml --tags caddy,firefly -K
-ansible-playbook playbooks/site.yml --tags caddy,firefly -K   # test idempotencji (changed=0)
+ansible-playbook playbooks/site.yml --tags backup,caddy,firefly --check --diff -K
+ansible-playbook playbooks/site.yml --tags backup,caddy,firefly -K
+ansible-playbook playbooks/site.yml --tags backup,caddy,firefly -K   # test idempotencji (changed=0)
 ```
 
 ## 4. Testy odbiorcze i weryfikacja

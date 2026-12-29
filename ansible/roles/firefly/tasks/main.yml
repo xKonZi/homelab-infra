@@ -298,9 +298,11 @@
               - ON_ERROR_STOP=1
             stdin: |
               {% if not (firefly_receipts_role_exists | bool) %}
-              CREATE ROLE "{{ firefly_receipts_db_user }}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{{ firefly_receipts_db_password | replace("'", "''") }}';
+              CREATE ROLE "{{ firefly_receipts_db_user }}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+                PASSWORD '{{ firefly_receipts_db_password | replace("'", "''") }}';
               {% else %}
-              ALTER ROLE "{{ firefly_receipts_db_user }}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{{ firefly_receipts_db_password | replace("'", "''") }}';
+              ALTER ROLE "{{ firefly_receipts_db_user }}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+                PASSWORD '{{ firefly_receipts_db_password | replace("'", "''") }}';
               {% endif %}
           when: >-
             not (firefly_receipts_role_exists | bool)
