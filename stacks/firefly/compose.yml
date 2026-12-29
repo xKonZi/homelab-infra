@@ -101,11 +101,18 @@ services:
     security_opt:
       - no-new-privileges:true
     depends_on:
+      firefly-db:
+        condition: service_healthy
       firefly:
         condition: service_healthy
     environment:
       - TZ=Europe/Warsaw
       - FIREFLY_RECEIPTS_DATA_DIR=/data
+      - FIREFLY_RECEIPTS_DB_HOST=firefly-db
+      - FIREFLY_RECEIPTS_DB_PORT=5432
+      - FIREFLY_RECEIPTS_DB_NAME=${FIREFLY_RECEIPTS_DB_NAME:-firefly_receipts}
+      - FIREFLY_RECEIPTS_DB_USER=${FIREFLY_RECEIPTS_DB_USER:-firefly_receipts}
+      - FIREFLY_RECEIPTS_DB_PASSWORD=${FIREFLY_RECEIPTS_DB_PASSWORD:?FIREFLY_RECEIPTS_DB_PASSWORD must be set}
       - FIREFLY_RECEIPTS_PUBLIC_URL=${FIREFLY_RECEIPTS_PUBLIC_URL:-https://receipts.home.konzi.dev}
       - FIREFLY_PUBLIC_URL=${FIREFLY_PUBLIC_URL:-https://budget.home.konzi.dev}
       - FIREFLY_INTERNAL_URL=http://firefly:8080

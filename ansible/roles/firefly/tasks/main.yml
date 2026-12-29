@@ -11,6 +11,12 @@
           - firefly_db_password != "CHANGE_ME_FIREFLY_DB_PASSWORD_HEX32"
           - ('"' not in firefly_db_password)
           - ('\n' not in firefly_db_password)
+          - firefly_receipts_db_password is defined
+          - firefly_receipts_db_password is string
+          - firefly_receipts_db_password | length >= 32
+          - firefly_receipts_db_password != "CHANGE_ME_FIREFLY_RECEIPTS_DB_PASSWORD_HEX32"
+          - ('"' not in firefly_receipts_db_password)
+          - ('\n' not in firefly_receipts_db_password)
           - firefly_app_key is defined
           - firefly_app_key is string
           - firefly_app_key | length == 32
@@ -38,9 +44,9 @@
         quiet: true
         fail_msg: >-
           Required Firefly III / firefly-receipts secrets are missing, invalid length, or placeholders.
-          Define firefly_db_password (>= 32 chars), firefly_app_key (exactly 32 chars),
-          firefly_static_cron_token (exactly 32 chars), firefly_receipts_api_token (>= 32 chars),
-          and firefly_receipts_action_secret (>= 32 chars) in
+          Define firefly_db_password (>= 32 chars), firefly_receipts_db_password (>= 32 chars),
+          firefly_app_key (exactly 32 chars), firefly_static_cron_token (exactly 32 chars),
+          firefly_receipts_api_token (>= 32 chars), and firefly_receipts_action_secret (>= 32 chars) in
           '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
           (or pass --skip-tags firefly).
       no_log: true
@@ -219,6 +225,133 @@
         group: root
         mode: "0750"
       when: backup_enabled | bool
+
+    - name: Provision isolated PostgreSQL database and role for firefly-receipts
+      when: not ansible_check_mode
+      block:
+        - name: Start PostgreSQL container (firefly-db) before provisioning receipts DB
+          community.docker.docker_compose_v2:
+            project_src: "{{ firefly_stack_dir }}"
+            services:
+              - firefly-db
+            pull: missing
+            state: present
+
+        - name: Wait for firefly-db container to become healthy
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/docker
+              - inspect
+              - -f
+              - "{{ '{{.State.Health.Status}}' }}"
+              - "{{ firefly_db_container_name }}"
+          register: firefly_db_health
+          until: firefly_db_health.stdout.strip() == "healthy"
+          retries: 20
+          delay: 2
+          changed_when: false
+
+        - name: Check existing firefly-receipts role, database, and PUBLIC CONNECT isolation
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/docker
+              - exec
+              - -i
+              - "{{ firefly_db_container_name }}"
+              - psql
+              - -U
+              - "{{ firefly_db_user }}"
+              - -d
+              - postgres
+              - -v
+              - ON_ERROR_STOP=1
+              - -tAc
+              - >-
+                SELECT
+                  (EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ firefly_receipts_db_user }}'))::text
+                  || '|' ||
+                  (EXISTS (SELECT 1 FROM pg_database WHERE datname = '{{ firefly_receipts_db_name }}'))::text
+                  || '|' ||
+                  (NOT has_database_privilege('public', '{{ firefly_db_name }}', 'CONNECT'))::text
+          register: firefly_receipts_db_state
+          changed_when: false
+
+        - name: Parse firefly-receipts PostgreSQL state flags
+          ansible.builtin.set_fact:
+            firefly_receipts_role_exists: "{{ (firefly_receipts_db_state.stdout.strip().split('|')[0] | default('false')) == 'true' }}"
+            firefly_receipts_db_exists: "{{ (firefly_receipts_db_state.stdout.strip().split('|')[1] | default('false')) == 'true' }}"
+            firefly_db_public_revoked: "{{ (firefly_receipts_db_state.stdout.strip().split('|')[2] | default('false')) == 'true' }}"
+
+        - name: Create or update isolated firefly-receipts PostgreSQL role
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/docker
+              - exec
+              - -i
+              - "{{ firefly_db_container_name }}"
+              - psql
+              - -U
+              - "{{ firefly_db_user }}"
+              - -d
+              - postgres
+              - -v
+              - ON_ERROR_STOP=1
+            stdin: |
+              {% if not (firefly_receipts_role_exists | bool) %}
+              CREATE ROLE "{{ firefly_receipts_db_user }}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{{ firefly_receipts_db_password | replace("'", "''") }}';
+              {% else %}
+              ALTER ROLE "{{ firefly_receipts_db_user }}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '{{ firefly_receipts_db_password | replace("'", "''") }}';
+              {% endif %}
+          when: >-
+            not (firefly_receipts_role_exists | bool)
+            or (firefly_receipts_db_sync_password | bool)
+          no_log: true
+          changed_when: true
+
+        - name: Create isolated firefly-receipts PostgreSQL database
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/docker
+              - exec
+              - -i
+              - "{{ firefly_db_container_name }}"
+              - psql
+              - -U
+              - "{{ firefly_db_user }}"
+              - -d
+              - postgres
+              - -v
+              - ON_ERROR_STOP=1
+              - -c
+              - CREATE DATABASE "{{ firefly_receipts_db_name }}" OWNER "{{ firefly_receipts_db_user }}";
+          when: not (firefly_receipts_db_exists | bool)
+          changed_when: true
+
+        - name: Enforce database isolation between Firefly III and firefly-receipts
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/docker
+              - exec
+              - -i
+              - "{{ firefly_db_container_name }}"
+              - psql
+              - -U
+              - "{{ firefly_db_user }}"
+              - -d
+              - postgres
+              - -v
+              - ON_ERROR_STOP=1
+            stdin: |
+              REVOKE CONNECT ON DATABASE "{{ firefly_db_name }}" FROM PUBLIC;
+              REVOKE ALL ON DATABASE "{{ firefly_db_name }}" FROM "{{ firefly_receipts_db_user }}";
+              GRANT ALL PRIVILEGES ON DATABASE "{{ firefly_db_name }}" TO "{{ firefly_db_user }}";
+              REVOKE CONNECT ON DATABASE "{{ firefly_receipts_db_name }}" FROM PUBLIC;
+              GRANT ALL PRIVILEGES ON DATABASE "{{ firefly_receipts_db_name }}" TO "{{ firefly_receipts_db_user }}";
+          when: >-
+            not (firefly_receipts_role_exists | bool)
+            or not (firefly_receipts_db_exists | bool)
+            or not (firefly_db_public_revoked | bool)
+          changed_when: true
 
     - name: Build and start Firefly III, PostgreSQL 17, and firefly-receipts stack
       community.docker.docker_compose_v2:

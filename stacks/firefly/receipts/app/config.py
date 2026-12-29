@@ -87,8 +87,12 @@ def parse_participants(raw: str | None) -> tuple[Participant, Participant, Parti
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
-    db_path: Path
     pending_dir: Path
+    db_host: str
+    db_port: int
+    db_name: str
+    db_user: str
+    db_password: str
     public_base_url: str
     firefly_public_url: str
     firefly_internal_url: str
@@ -102,6 +106,16 @@ class Settings:
     api_token: str
     action_secret: str
     participants: tuple[Participant, Participant, Participant]
+
+    def db_connect_kwargs(self) -> dict[str, object]:
+        return {
+            "host": self.db_host,
+            "port": self.db_port,
+            "dbname": self.db_name,
+            "user": self.db_user,
+            "password": self.db_password,
+            "connect_timeout": 10,
+        }
 
     @property
     def firefly_configured(self) -> bool:
@@ -120,10 +134,19 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     """Build runtime Settings from environment variables."""
     env = os.environ if environ is None else environ
     data_dir = Path(env.get("FIREFLY_RECEIPTS_DATA_DIR", "/data"))
+    raw_port = env.get("FIREFLY_RECEIPTS_DB_PORT", "5432").strip() or "5432"
+    try:
+        db_port = int(raw_port)
+    except ValueError:
+        db_port = 5432
     return Settings(
         data_dir=data_dir,
-        db_path=data_dir / "receipts.db",
         pending_dir=data_dir / "pending",
+        db_host=env.get("FIREFLY_RECEIPTS_DB_HOST", "firefly-db").strip() or "firefly-db",
+        db_port=db_port,
+        db_name=env.get("FIREFLY_RECEIPTS_DB_NAME", "firefly_receipts").strip() or "firefly_receipts",
+        db_user=env.get("FIREFLY_RECEIPTS_DB_USER", "firefly_receipts").strip() or "firefly_receipts",
+        db_password=env.get("FIREFLY_RECEIPTS_DB_PASSWORD", ""),
         public_base_url=env.get("FIREFLY_RECEIPTS_PUBLIC_URL", "https://receipts.home.konzi.dev").rstrip("/"),
         firefly_public_url=env.get("FIREFLY_PUBLIC_URL", "https://budget.home.konzi.dev").rstrip("/"),
         firefly_internal_url=env.get("FIREFLY_INTERNAL_URL", "http://firefly:8080").rstrip("/"),

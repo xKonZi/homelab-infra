@@ -1,56 +1,53 @@
-"""SQLite persistence layer for firefly-receipts (stdlib only)."""
+"""PostgreSQL 17 persistence layer for firefly-receipts (lazy psycopg import)."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
-from pathlib import Path
-import sqlite3
-from typing import Any, Sequence
+import time
+from typing import Any, Callable, Sequence
 
-from .config import DEFAULT_SOURCE_ACCOUNT
+from .config import DEFAULT_SOURCE_ACCOUNT, Settings
 from .domain import ReceiptItemInput, normalize_category
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS receipts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id BIGSERIAL PRIMARY KEY,
     merchant TEXT NOT NULL DEFAULT '',
-    purchase_date TEXT NOT NULL DEFAULT '',
+    purchase_date DATE NOT NULL,
     receipt_total_cents INTEGER NOT NULL DEFAULT 0,
     computed_total_cents INTEGER NOT NULL DEFAULT 0,
-    sum_mismatch INTEGER NOT NULL DEFAULT 0,
+    sum_mismatch BOOLEAN NOT NULL DEFAULT FALSE,
     source_account TEXT NOT NULL DEFAULT 'Konto Pekao',
     status TEXT NOT NULL DEFAULT 'processing',
     firefly_withdrawal_id TEXT,
     firefly_transfer_id TEXT,
-    raw_ocr_json TEXT,
-    image_paths_json TEXT NOT NULL DEFAULT '[]',
+    raw_ocr_json JSONB,
+    image_paths_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     error_message TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    approved_at TEXT
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    approved_at TIMESTAMPTZ
 );
 
 CREATE TABLE IF NOT EXISTS receipt_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    receipt_id INTEGER NOT NULL,
+    id BIGSERIAL PRIMARY KEY,
+    receipt_id BIGINT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
     position INTEGER NOT NULL DEFAULT 0,
     name TEXT NOT NULL,
     unit_info TEXT NOT NULL DEFAULT '',
-    quantity REAL NOT NULL DEFAULT 1.0,
+    quantity DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     unit_price_cents INTEGER,
     effective_price_cents INTEGER NOT NULL,
     category TEXT NOT NULL,
-    is_deposit_return INTEGER NOT NULL DEFAULT 0,
-    FOREIGN KEY (receipt_id) REFERENCES receipts(id) ON DELETE CASCADE
+    is_deposit_return BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE TABLE IF NOT EXISTS receipt_item_shares (
-    item_id INTEGER NOT NULL,
+    item_id BIGINT NOT NULL REFERENCES receipt_items(id) ON DELETE CASCADE,
     participant_key TEXT NOT NULL,
-    weight REAL NOT NULL DEFAULT 1.0,
-    PRIMARY KEY (item_id, participant_key),
-    FOREIGN KEY (item_id) REFERENCES receipt_items(id) ON DELETE CASCADE
+    weight DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    PRIMARY KEY (item_id, participant_key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_receipts_status_created ON receipts(status, created_at DESC);
@@ -62,24 +59,73 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _sanitize_iso_date(raw: str | None) -> str:
+    """Validate YYYY-MM-DD for PostgreSQL DATE column, falling back to today UTC."""
+    candidate = (raw or "").strip()[:10]
+    try:
+        return date.fromisoformat(candidate).isoformat()
+    except ValueError:
+        return datetime.now(timezone.utc).date().isoformat()
+
+
+def _format_temporal(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value)
+
+
+def _normalize_raw_ocr_json(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        return json.dumps({"raw_text": stripped}, ensure_ascii=False)
+    return json.dumps(parsed, ensure_ascii=False)
+
+
 class ReceiptRepository:
-    """Thread-safe per-operation SQLite repository using DELETE journal mode for clean Restic backups."""
+    """PostgreSQL 17 repository with lazy psycopg import for stdlib host testability."""
 
-    def __init__(self, db_path: Path) -> None:
-        self.db_path = Path(db_path)
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        connector: Callable[[], Any] | None = None,
+    ) -> None:
+        self.settings = settings
+        self._connector = connector
 
-    def _connect(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = DELETE;")
-        return conn
+    def _connect(self) -> Any:
+        if self._connector is not None:
+            return self._connector()
+        import psycopg  # Lazy import so pure-stdlib unit tests run on g580 without psycopg.
+        from psycopg.rows import dict_row
 
-    def init_db(self) -> None:
-        with self._connect() as conn:
-            conn.executescript(SCHEMA_SQL)
-            conn.commit()
+        return psycopg.connect(**self.settings.db_connect_kwargs(), row_factory=dict_row)
+
+    def init_db(self, *, retries: int = 5, delay_seconds: float = 2.0) -> None:
+        last_exc: Exception | None = None
+        for attempt in range(1, max(1, retries) + 1):
+            try:
+                with self._connect() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(SCHEMA_SQL)
+                    conn.commit()
+                return
+            except Exception as exc:
+                last_exc = exc
+                if attempt < retries:
+                    time.sleep(delay_seconds)
+        if last_exc is not None:
+            raise last_exc
 
     def create_pending_receipt(
         self,
@@ -89,19 +135,36 @@ class ReceiptRepository:
         purchase_date: str = "",
     ) -> int:
         now = _utc_now_iso()
-        default_date = purchase_date or datetime.now(timezone.utc).date().isoformat()
+        default_date = _sanitize_iso_date(purchase_date)
         with self._connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO receipts (
-                    merchant, purchase_date, receipt_total_cents, computed_total_cents,
-                    sum_mismatch, source_account, status, image_paths_json, created_at, updated_at
-                ) VALUES (?, ?, 0, 0, 0, ?, 'processing', ?, ?, ?)
-                """,
-                ("", default_date, source_account, json.dumps(list(image_paths)), now, now),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO receipts (
+                        merchant, purchase_date, receipt_total_cents, computed_total_cents,
+                        sum_mismatch, source_account, status, image_paths_json, created_at, updated_at
+                    ) VALUES (%s, %s, 0, 0, FALSE, %s, 'processing', %s::jsonb, %s, %s)
+                    RETURNING id
+                    """,
+                    ("", default_date, source_account, json.dumps(list(image_paths)), now, now),
+                )
+                row = cur.fetchone()
             conn.commit()
-            return int(cur.lastrowid)
+            return int(row["id"])
+
+    def set_image_paths(self, receipt_id: int, image_paths: Sequence[str]) -> None:
+        now = _utc_now_iso()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE receipts
+                    SET image_paths_json = %s::jsonb, updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (json.dumps(list(image_paths)), now, int(receipt_id)),
+                )
+            conn.commit()
 
     def save_ocr_result(
         self,
@@ -116,49 +179,53 @@ class ReceiptRepository:
         raw_ocr_json: str | None = None,
     ) -> None:
         now = _utc_now_iso()
+        clean_date = _sanitize_iso_date(purchase_date)
+        clean_raw_json = _normalize_raw_ocr_json(raw_ocr_json)
         with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE receipts
-                SET merchant = ?,
-                    purchase_date = ?,
-                    receipt_total_cents = ?,
-                    computed_total_cents = ?,
-                    sum_mismatch = ?,
-                    status = 'pending',
-                    raw_ocr_json = ?,
-                    error_message = NULL,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    merchant.strip(),
-                    purchase_date.strip()[:10],
-                    int(receipt_total_cents),
-                    int(computed_total_cents),
-                    1 if sum_mismatch else 0,
-                    raw_ocr_json,
-                    now,
-                    int(receipt_id),
-                ),
-            )
-            self._replace_items(conn, receipt_id, items)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE receipts
+                    SET merchant = %s,
+                        purchase_date = %s,
+                        receipt_total_cents = %s,
+                        computed_total_cents = %s,
+                        sum_mismatch = %s,
+                        status = 'pending',
+                        raw_ocr_json = %s::jsonb,
+                        error_message = NULL,
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        merchant.strip(),
+                        clean_date,
+                        int(receipt_total_cents),
+                        int(computed_total_cents),
+                        bool(sum_mismatch),
+                        clean_raw_json,
+                        now,
+                        int(receipt_id),
+                    ),
+                )
+                self._replace_items(cur, receipt_id, items)
             conn.commit()
 
     def _replace_items(
         self,
-        conn: sqlite3.Connection,
+        cur: Any,
         receipt_id: int,
         items: Sequence[ReceiptItemInput],
     ) -> None:
-        conn.execute("DELETE FROM receipt_items WHERE receipt_id = ?", (int(receipt_id),))
+        cur.execute("DELETE FROM receipt_items WHERE receipt_id = %s", (int(receipt_id),))
         for idx, item in enumerate(items):
-            cur = conn.execute(
+            cur.execute(
                 """
                 INSERT INTO receipt_items (
                     receipt_id, position, name, unit_info, quantity,
                     unit_price_cents, effective_price_cents, category, is_deposit_return
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
                 """,
                 (
                     int(receipt_id),
@@ -169,16 +236,16 @@ class ReceiptRepository:
                     int(item.unit_price_cents) if item.unit_price_cents is not None else None,
                     int(item.effective_price_cents),
                     normalize_category(item.category),
-                    1 if item.is_deposit_return else 0,
+                    bool(item.is_deposit_return),
                 ),
             )
-            item_id = int(cur.lastrowid)
+            item_id = int(cur.fetchone()["id"])
             shares = item.shares if item.shares else [("owner", 1.0)]
             for key, weight in shares:
-                conn.execute(
+                cur.execute(
                     """
                     INSERT INTO receipt_item_shares (item_id, participant_key, weight)
-                    VALUES (?, ?, ?)
+                    VALUES (%s, %s, %s)
                     """,
                     (item_id, str(key), float(weight)),
                 )
@@ -186,14 +253,15 @@ class ReceiptRepository:
     def mark_error(self, receipt_id: int, message: str) -> None:
         now = _utc_now_iso()
         with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE receipts
-                SET status = 'error', error_message = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (message[:1000], now, int(receipt_id)),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE receipts
+                    SET status = 'error', error_message = %s, updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (message[:1000], now, int(receipt_id)),
+                )
             conn.commit()
 
     def update_receipt_details(
@@ -209,31 +277,33 @@ class ReceiptRepository:
         items: Sequence[ReceiptItemInput],
     ) -> None:
         now = _utc_now_iso()
+        clean_date = _sanitize_iso_date(purchase_date)
         with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE receipts
-                SET merchant = ?,
-                    purchase_date = ?,
-                    receipt_total_cents = ?,
-                    computed_total_cents = ?,
-                    sum_mismatch = ?,
-                    source_account = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    merchant.strip(),
-                    purchase_date.strip()[:10],
-                    int(receipt_total_cents),
-                    int(computed_total_cents),
-                    1 if sum_mismatch else 0,
-                    source_account.strip(),
-                    now,
-                    int(receipt_id),
-                ),
-            )
-            self._replace_items(conn, receipt_id, items)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE receipts
+                    SET merchant = %s,
+                        purchase_date = %s,
+                        receipt_total_cents = %s,
+                        computed_total_cents = %s,
+                        sum_mismatch = %s,
+                        source_account = %s,
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        merchant.strip(),
+                        clean_date,
+                        int(receipt_total_cents),
+                        int(computed_total_cents),
+                        bool(sum_mismatch),
+                        source_account.strip(),
+                        now,
+                        int(receipt_id),
+                    ),
+                )
+                self._replace_items(cur, receipt_id, items)
             conn.commit()
 
     def mark_approved(
@@ -245,154 +315,170 @@ class ReceiptRepository:
     ) -> None:
         now = _utc_now_iso()
         with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE receipts
-                SET status = 'approved',
-                    firefly_withdrawal_id = ?,
-                    firefly_transfer_id = ?,
-                    image_paths_json = '[]',
-                    error_message = NULL,
-                    approved_at = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (firefly_withdrawal_id, firefly_transfer_id, now, now, int(receipt_id)),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE receipts
+                    SET status = 'approved',
+                        firefly_withdrawal_id = %s,
+                        firefly_transfer_id = %s,
+                        image_paths_json = '[]'::jsonb,
+                        error_message = NULL,
+                        approved_at = %s,
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (firefly_withdrawal_id, firefly_transfer_id, now, now, int(receipt_id)),
+                )
             conn.commit()
 
     def mark_rejected(self, receipt_id: int) -> None:
         now = _utc_now_iso()
         with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE receipts
-                SET status = 'rejected',
-                    image_paths_json = '[]',
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (now, int(receipt_id)),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE receipts
+                    SET status = 'rejected',
+                        image_paths_json = '[]'::jsonb,
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (now, int(receipt_id)),
+                )
             conn.commit()
 
     def clear_image_paths(self, receipt_id: int) -> None:
-        now = _utc_now_iso()
-        with self._connect() as conn:
-            conn.execute(
-                "UPDATE receipts SET image_paths_json = '[]', updated_at = ? WHERE id = ?",
-                (now, int(receipt_id)),
-            )
-            conn.commit()
+        self.set_image_paths(receipt_id, [])
 
     def mark_processing(self, receipt_id: int) -> None:
         now = _utc_now_iso()
         with self._connect() as conn:
-            conn.execute(
-                "UPDATE receipts SET status = 'processing', error_message = NULL, updated_at = ? WHERE id = ?",
-                (now, int(receipt_id)),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE receipts
+                    SET status = 'processing', error_message = NULL, updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (now, int(receipt_id)),
+                )
             conn.commit()
 
     def list_receipts(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         with self._connect() as conn:
-            if status and status != "all":
-                rows = conn.execute(
-                    """
-                    SELECT r.*,
-                           (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_count
-                    FROM receipts r
-                    WHERE r.status = ?
-                    ORDER BY r.created_at DESC, r.id DESC
-                    LIMIT ?
-                    """,
-                    (status, int(limit)),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT r.*,
-                           (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_count
-                    FROM receipts r
-                    ORDER BY r.created_at DESC, r.id DESC
-                    LIMIT ?
-                    """,
-                    (int(limit),),
-                ).fetchall()
+            with conn.cursor() as cur:
+                if status and status != "all":
+                    cur.execute(
+                        """
+                        SELECT r.*,
+                               (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_count
+                        FROM receipts r
+                        WHERE r.status = %s
+                        ORDER BY r.created_at DESC, r.id DESC
+                        LIMIT %s
+                        """,
+                        (status, int(limit)),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT r.*,
+                               (SELECT COUNT(*) FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_count
+                        FROM receipts r
+                        ORDER BY r.created_at DESC, r.id DESC
+                        LIMIT %s
+                        """,
+                        (int(limit),),
+                    )
+                rows = cur.fetchall()
             return [self._row_to_summary(row) for row in rows]
 
     def get_receipt(self, receipt_id: int) -> dict[str, Any] | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM receipts WHERE id = ?", (int(receipt_id),)).fetchone()
-            if row is None:
-                return None
-            item_rows = conn.execute(
-                "SELECT * FROM receipt_items WHERE receipt_id = ? ORDER BY position ASC, id ASC",
-                (int(receipt_id),),
-            ).fetchall()
-            items: list[dict[str, Any]] = []
-            for item_row in item_rows:
-                share_rows = conn.execute(
-                    "SELECT participant_key, weight FROM receipt_item_shares WHERE item_id = ? ORDER BY participant_key ASC",
-                    (int(item_row["id"]),),
-                ).fetchall()
-                shares = [
-                    {"key": str(s["participant_key"]), "weight": float(s["weight"])}
-                    for s in share_rows
-                ]
-                items.append(
-                    {
-                        "id": int(item_row["id"]),
-                        "name": str(item_row["name"]),
-                        "unit_info": str(item_row["unit_info"]),
-                        "quantity": float(item_row["quantity"]),
-                        "unit_price_cents": (
-                            int(item_row["unit_price_cents"])
-                            if item_row["unit_price_cents"] is not None
-                            else None
-                        ),
-                        "effective_price_cents": int(item_row["effective_price_cents"]),
-                        "category": str(item_row["category"]),
-                        "is_deposit_return": bool(item_row["is_deposit_return"]),
-                        "shares": shares or [{"key": "owner", "weight": 1.0}],
-                    }
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM receipts WHERE id = %s", (int(receipt_id),))
+                row = cur.fetchone()
+                if row is None:
+                    return None
+                cur.execute(
+                    "SELECT * FROM receipt_items WHERE receipt_id = %s ORDER BY position ASC, id ASC",
+                    (int(receipt_id),),
                 )
+                item_rows = cur.fetchall()
+                items: list[dict[str, Any]] = []
+                for item_row in item_rows:
+                    cur.execute(
+                        """
+                        SELECT participant_key, weight
+                        FROM receipt_item_shares
+                        WHERE item_id = %s
+                        ORDER BY participant_key ASC
+                        """,
+                        (int(item_row["id"]),),
+                    )
+                    share_rows = cur.fetchall()
+                    shares = [
+                        {"key": str(s["participant_key"]), "weight": float(s["weight"])}
+                        for s in share_rows
+                    ]
+                    items.append(
+                        {
+                            "id": int(item_row["id"]),
+                            "name": str(item_row["name"]),
+                            "unit_info": str(item_row["unit_info"]),
+                            "quantity": float(item_row["quantity"]),
+                            "unit_price_cents": (
+                                int(item_row["unit_price_cents"])
+                                if item_row["unit_price_cents"] is not None
+                                else None
+                            ),
+                            "effective_price_cents": int(item_row["effective_price_cents"]),
+                            "category": str(item_row["category"]),
+                            "is_deposit_return": bool(item_row["is_deposit_return"]),
+                            "shares": shares or [{"key": "owner", "weight": 1.0}],
+                        }
+                    )
             data = self._row_to_summary(row)
             data["items"] = items
-            data["image_paths"] = self._parse_image_paths(row["image_paths_json"])
+            data["image_paths"] = self._parse_image_paths(row.get("image_paths_json"))
             data["image_count"] = len(data["image_paths"])
             return data
 
     @staticmethod
-    def _parse_image_paths(raw: str | None) -> list[str]:
-        if not raw:
+    def _parse_image_paths(raw: Any) -> list[str]:
+        if raw is None:
             return []
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return []
-        if not isinstance(parsed, list):
-            return []
-        return [str(p) for p in parsed]
+        if isinstance(raw, list):
+            return [str(p) for p in raw]
+        if isinstance(raw, str):
+            if not raw.strip():
+                return []
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                return []
+            if isinstance(parsed, list):
+                return [str(p) for p in parsed]
+        return []
 
-    def _row_to_summary(self, row: sqlite3.Row) -> dict[str, Any]:
-        image_paths = self._parse_image_paths(row["image_paths_json"])
-        keys = set(row.keys())
+    def _row_to_summary(self, row: dict[str, Any]) -> dict[str, Any]:
+        image_paths = self._parse_image_paths(row.get("image_paths_json"))
         return {
             "id": int(row["id"]),
-            "merchant": str(row["merchant"] or ""),
-            "purchase_date": str(row["purchase_date"] or ""),
-            "receipt_total_cents": int(row["receipt_total_cents"] or 0),
-            "computed_total_cents": int(row["computed_total_cents"] or 0),
-            "sum_mismatch": bool(row["sum_mismatch"]),
-            "source_account": str(row["source_account"] or DEFAULT_SOURCE_ACCOUNT),
-            "status": str(row["status"]),
-            "firefly_withdrawal_id": row["firefly_withdrawal_id"],
-            "firefly_transfer_id": row["firefly_transfer_id"],
-            "error_message": row["error_message"],
+            "merchant": str(row.get("merchant") or ""),
+            "purchase_date": _format_temporal(row.get("purchase_date")) or "",
+            "receipt_total_cents": int(row.get("receipt_total_cents") or 0),
+            "computed_total_cents": int(row.get("computed_total_cents") or 0),
+            "sum_mismatch": bool(row.get("sum_mismatch")),
+            "source_account": str(row.get("source_account") or DEFAULT_SOURCE_ACCOUNT),
+            "status": str(row.get("status")),
+            "firefly_withdrawal_id": row.get("firefly_withdrawal_id"),
+            "firefly_transfer_id": row.get("firefly_transfer_id"),
+            "error_message": row.get("error_message"),
             "image_count": len(image_paths),
-            "item_count": int(row["item_count"]) if "item_count" in keys else 0,
-            "created_at": str(row["created_at"]),
-            "updated_at": str(row["updated_at"]),
-            "approved_at": row["approved_at"],
+            "item_count": int(row.get("item_count") or 0),
+            "created_at": _format_temporal(row.get("created_at")) or "",
+            "updated_at": _format_temporal(row.get("updated_at")) or "",
+            "approved_at": _format_temporal(row.get("approved_at")),
         }

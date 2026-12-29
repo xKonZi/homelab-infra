@@ -272,8 +272,12 @@ firefly_site_owner: "admin@home.konzi.dev"
 firefly_db_name: firefly
 firefly_db_user: firefly
 firefly_db_container_name: firefly-db
+firefly_receipts_db_name: firefly_receipts
+firefly_receipts_db_user: firefly_receipts
+firefly_receipts_db_sync_password: false
 firefly_pg_dump_hook_path: "{{ backup_pre_hooks_dir }}/20-firefly-pg-dump.sh"
 firefly_pg_dump_file: "{{ backup_postgres_dump_dir }}/firefly.sql"
+firefly_receipts_pg_dump_file: "{{ backup_postgres_dump_dir }}/firefly-receipts.sql"
 firefly_pg_system_user: postgres-alpine
 firefly_pg_system_group: postgres-alpine
 firefly_pg_uid: 70

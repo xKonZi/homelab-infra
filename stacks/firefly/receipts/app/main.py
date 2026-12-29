@@ -102,7 +102,7 @@ def _summarize_categories(items: list[ReceiptItemInput]) -> str:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or load_settings()
-    repo = ReceiptRepository(cfg.db_path)
+    repo = ReceiptRepository(cfg)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -330,21 +330,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             dest.write_bytes(jpeg_bytes)
             saved_paths.append(str(dest))
 
-        # Store saved paths cleanly before OCR runs.
-        with repo._connect() as conn:
-            import json as _json
-
-            conn.execute(
-                "UPDATE receipts SET image_paths_json = ? WHERE id = ?",
-                (_json.dumps(saved_paths), receipt_id),
-            )
-            conn.commit()
+        repo.set_image_paths(receipt_id, saved_paths)
         return receipt_id
 
     @app.get("/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
+            "db_backend": "postgresql",
             "firefly_configured": cfg.firefly_configured,
             "gemini_configured": cfg.gemini_configured,
             "gemini_model": cfg.gemini_model,

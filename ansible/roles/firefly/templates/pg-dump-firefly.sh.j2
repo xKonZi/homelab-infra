@@ -4,13 +4,13 @@ set -Eeuo pipefail
 umask 077
 
 CONTAINER_NAME="{{ firefly_db_container_name }}"
-DB_USER="{{ firefly_db_user }}"
-DB_NAME="{{ firefly_db_name }}"
-DUMP_FILE="{{ firefly_pg_dump_file }}"
-TMP_FILE="${DUMP_FILE}.tmp"
+PG_ADMIN_USER="{{ firefly_db_user }}"
+ACTIVE_TMP=""
 
 cleanup() {
-  rm -f "${TMP_FILE}"
+  if [[ -n "${ACTIVE_TMP}" ]]; then
+    rm -f "${ACTIVE_TMP}"
+  fi
 }
 trap cleanup EXIT
 
@@ -20,20 +20,31 @@ if [[ "${is_running}" != "true" ]]; then
   exit 1
 fi
 
-mkdir -p "$(dirname "${DUMP_FILE}")"
-/usr/bin/docker exec "${CONTAINER_NAME}" pg_dump \
-  -U "${DB_USER}" \
-  -d "${DB_NAME}" \
-  --format=plain \
-  --clean \
-  --if-exists \
-  --no-owner \
-  --no-privileges > "${TMP_FILE}"
+dump_database() {
+  local db_name="$1"
+  local dump_file="$2"
+  local tmp_file="${dump_file}.tmp"
+  ACTIVE_TMP="${tmp_file}"
 
-if [[ ! -s "${TMP_FILE}" ]]; then
-  echo "ERROR: PostgreSQL dump '${TMP_FILE}' is empty." >&2
-  exit 1
-fi
+  mkdir -p "$(dirname "${dump_file}")"
+  /usr/bin/docker exec "${CONTAINER_NAME}" pg_dump \
+    -U "${PG_ADMIN_USER}" \
+    -d "${db_name}" \
+    --format=plain \
+    --clean \
+    --if-exists \
+    --no-owner \
+    --no-privileges > "${tmp_file}"
 
-chmod 0600 "${TMP_FILE}"
-mv -f "${TMP_FILE}" "${DUMP_FILE}"
+  if [[ ! -s "${tmp_file}" ]]; then
+    echo "ERROR: PostgreSQL dump '${tmp_file}' for database '${db_name}' is empty." >&2
+    exit 1
+  fi
+
+  chmod 0600 "${tmp_file}"
+  mv -f "${tmp_file}" "${dump_file}"
+  ACTIVE_TMP=""
+}
+
+dump_database "{{ firefly_db_name }}" "{{ firefly_pg_dump_file }}"
+dump_database "{{ firefly_receipts_db_name }}" "{{ firefly_receipts_pg_dump_file }}"

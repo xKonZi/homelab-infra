@@ -9,8 +9,8 @@
 Stos wdraża prywatną domenę budżetową **life/budget** w zatwierdzonym **Modelu Live** (Etap 1 + Etap 2 razem, bez **Data Importera** i bez **Enable Banking**):
 
 - **Firefly III** (`fireflyiii/core:version-6.7.24`) + dedykowany **PostgreSQL 17** (`postgres:17.12-alpine`, izolowana sieć `firefly_internal`) za `https://budget.home.konzi.dev`.
-- **firefly-receipts** (FastAPI + SQLite + Pillow + mini-UI **Lookout Twilight**) za `https://receipts.home.konzi.dev` — OCR paragonów przez **Gemini API Free Tier**, walidacja sumy, 1-klik **ntfy** dla paragonów solo oraz kafelki podziału na 3 osoby z księgowaniem *Withdrawal + Transfer* i skompresowanym załącznikiem JPEG.
-- **Backup 3-2-1:** atomowy zrzut logiczny `pg_dump` realizowany przez hak `/etc/restic/pre-backup.d/20-firefly-pg-dump.sh` do `/srv/backups/postgres/firefly.sql` oraz baza `/srv/stacks/firefly/receipts-data/receipts.db` (katalog tymczasowy `pending/` wykluczony z Restic).
+- **firefly-receipts** (FastAPI + PostgreSQL 17 + Pillow + mini-UI **Lookout Twilight**) za `https://receipts.home.konzi.dev` — OCR paragonów przez **Gemini API Free Tier**, walidacja sumy, 1-klik **ntfy** dla paragonów solo oraz kafelki podziału na 3 osoby z księgowaniem *Withdrawal + Transfer* i skompresowanym załącznikiem JPEG. Osobna baza `firefly_receipts` i odizolowana rola w istniejącym kontenerze `firefly-db` (bez prawa `CONNECT` do bazy `firefly`).
+- **Backup 3-2-1:** atomowe zrzuty logiczne `pg_dump` obu baz realizowane przez hak `/etc/restic/pre-backup.d/20-firefly-pg-dump.sh` do `/srv/backups/postgres/firefly.sql` oraz `/srv/backups/postgres/firefly-receipts.sql` (katalog tymczasowy `pending/` wykluczony z Restic).
 - **Cron dzienny:** hostowy timer `firefly-cron.timer` (`03:00`) uruchamiający 0-tokenowy runner `/usr/local/bin/firefly-jobs cron --notify-on-error` z retry transportowym i alertami/recovery na `ntfy`.
 
 ## 2. Wymagania wstępne
@@ -26,13 +26,14 @@ Stos wdraża prywatną domenę budżetową **life/budget** w zatwierdzonym **Mod
 
 ```bash
 echo "firefly_db_password:            $(openssl rand -hex 32)"
+echo "firefly_receipts_db_password:   $(openssl rand -hex 32)"
 echo "firefly_app_key:                $(openssl rand -hex 16)"
 echo "firefly_static_cron_token:      $(openssl rand -hex 16)"
 echo "firefly_receipts_api_token:     $(openssl rand -hex 32)"
 echo "firefly_receipts_action_secret: $(openssl rand -hex 32)"
 ```
 
-*(Długości wymagane przez asercje Ansible: `firefly_db_password >= 32`, `firefly_app_key == 32`, `firefly_static_cron_token == 32`, `firefly_receipts_api_token >= 32`, `firefly_receipts_action_secret >= 32`.)*
+*(Długości wymagane przez asercje Ansible: `firefly_db_password >= 32`, `firefly_receipts_db_password >= 32`, `firefly_app_key == 32`, `firefly_static_cron_token == 32`, `firefly_receipts_api_token >= 32`, `firefly_receipts_action_secret >= 32`.)*
 
 ### Krok 2 — Wpisy w Bitwarden (komplet 10 pól, folder `02-Infra-Dev-API`)
 
@@ -48,6 +49,7 @@ Notes: Sekrety stosu Firefly III + firefly-receipts (Model Live) na g580. Zaszyf
 Master password re-prompt: TAK
 +Add Field:
 - firefly_db_password (Hidden): <HEX_64_ZNAKÓW>
+- firefly_receipts_db_password (Hidden): <HEX_64_ZNAKÓW>
 - firefly_app_key (Hidden): <HEX_32_ZNAKI>
 - firefly_static_cron_token (Hidden): <HEX_32_ZNAKI>
 - firefly_receipts_api_token (Hidden): <HEX_64_ZNAKÓW>
@@ -82,6 +84,7 @@ Dopisz wymagane (oraz opcjonalne, jeśli już je masz) klucze zgodnie z `ansible
 
 ```yaml
 firefly_db_password: "<HEX_64_ZNAKÓW>"
+firefly_receipts_db_password: "<HEX_64_ZNAKÓW>"
 firefly_app_key: "<HEX_32_ZNAKI>"
 firefly_static_cron_token: "<HEX_32_ZNAKI>"
 firefly_receipts_api_token: "<HEX_64_ZNAKÓW>"
@@ -123,10 +126,14 @@ ansible-playbook playbooks/site.yml --tags caddy,firefly -K   # test idempotencj
   curl -s -o /dev/null -w "%{http_code}\n" -X POST https://receipts.home.konzi.dev/api/receipts
   curl -s -o /dev/null -w "%{http_code}\n" -X POST https://receipts.home.konzi.dev/api/receipts/1/quick-approve
   ```
-- [ ] Atomowy zrzut PostgreSQL działa i ma uprawnienia `0600`:
+- [ ] Atomowe zrzuty PostgreSQL obu baz działają i mają uprawnienia `0600`:
   ```bash
   sudo /etc/restic/pre-backup.d/20-firefly-pg-dump.sh
-  sudo ls -lh /srv/backups/postgres/firefly.sql
+  sudo ls -lh /srv/backups/postgres/firefly.sql /srv/backups/postgres/firefly-receipts.sql
+  ```
+- [ ] Izolacja bazy w `firefly-db` — rola `firefly_receipts` **nie może** połączyć się z bazą `firefly` (oczekiwany błąd `permission denied for database "firefly"`):
+  ```bash
+  docker exec -e PGPASSWORD="<FIREFLY_RECEIPTS_DB_PASSWORD>" firefly-db psql -U firefly_receipts -d firefly -c "SELECT 1;"
   ```
 - [ ] Hostowy timer `firefly-cron.timer` jest aktywny, a ręczny start zwraca `HTTP 200`:
   ```bash
@@ -154,4 +161,4 @@ ansible-playbook playbooks/site.yml --tags caddy,firefly -K   # test idempotencj
 ## 6. Rollback i Disaster Recovery
 
 - **Szybkie cofnięcie:** zatrzymaj stos (`cd /srv/stacks/firefly && docker compose down`), wyłącz timer (`sudo systemctl disable --now firefly-cron.timer`) i ustaw `firefly_enabled: false` w `vars.yml`.
-- **Odtworzenie po awarii:** sekrety z Bitwardena (`Firefly III Stack Secrets (g580)`) / `g580.sops.yml`; baza Firefly III z `/srv/backups/postgres/firefly.sql` (backup **Restic**), załączniki z `/srv/stacks/firefly/upload`, a baza paragonów Warstwy 2 z `/srv/stacks/firefly/receipts-data/receipts.db`.
+- **Odtworzenie po awarii:** sekrety z Bitwardena (`Firefly III Stack Secrets (g580)`) / `g580.sops.yml`; baza Firefly III z `/srv/backups/postgres/firefly.sql`, załączniki z `/srv/stacks/firefly/upload`, a baza paragonów Warstwy 2 z `/srv/backups/postgres/firefly-receipts.sql` (wszystkie w backupie **Restic**).

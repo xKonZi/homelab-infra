@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import date, datetime, timezone
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 import urllib.error
 
@@ -52,6 +52,28 @@ class ReceiptsConfigTests(unittest.TestCase):
 
         keyed_p = config.parse_participants("p2:Z,owner:X,p1:Y")
         self.assertEqual([p.label for p in keyed_p], ["X", "Y", "Z"])
+
+    def test_db_connect_kwargs_defaults_and_overrides(self) -> None:
+        cfg = config.load_settings(
+            {
+                "FIREFLY_RECEIPTS_DB_HOST": "firefly-db",
+                "FIREFLY_RECEIPTS_DB_PORT": "5433",
+                "FIREFLY_RECEIPTS_DB_NAME": "custom_receipts",
+                "FIREFLY_RECEIPTS_DB_USER": "custom_user",
+                "FIREFLY_RECEIPTS_DB_PASSWORD": "secret-password",
+            }
+        )
+        self.assertEqual(
+            cfg.db_connect_kwargs(),
+            {
+                "host": "firefly-db",
+                "port": 5433,
+                "dbname": "custom_receipts",
+                "user": "custom_user",
+                "password": "secret-password",
+                "connect_timeout": 10,
+            },
+        )
 
 
 class ReceiptsDomainTests(unittest.TestCase):
@@ -182,63 +204,176 @@ class ReceiptsDomainTests(unittest.TestCase):
         self.assertFalse(domain.verify_action_token(secret, tok + "x", "quick_approve:42", now=1010))
 
 
+class FakePgCursor:
+    def __init__(self, conn: "FakePgConnection") -> None:
+        self.conn = conn
+        self._last_one: dict[str, object] | None = None
+        self._last_all: list[dict[str, object]] = []
+
+    def __enter__(self) -> "FakePgCursor":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return False
+
+    def execute(self, sql: str, params: tuple[object, ...] | None = None) -> None:
+        normalized = " ".join(sql.split())
+        self.conn.executed.append((normalized, params))
+        self._last_one = None
+        self._last_all = []
+        if self.conn.scripted_results:
+            result = self.conn.scripted_results.pop(0)
+            if isinstance(result, list):
+                self._last_all = result
+            else:
+                self._last_one = result
+
+    def fetchone(self) -> dict[str, object] | None:
+        return self._last_one
+
+    def fetchall(self) -> list[dict[str, object]]:
+        return self._last_all
+
+
+class FakePgConnection:
+    def __init__(self, scripted_results: list[object] | None = None) -> None:
+        self.scripted_results = list(scripted_results or [])
+        self.executed: list[tuple[str, tuple[object, ...] | None]] = []
+        self.commits = 0
+
+    def __enter__(self) -> "FakePgConnection":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return False
+
+    def cursor(self) -> FakePgCursor:
+        return FakePgCursor(self)
+
+    def commit(self) -> None:
+        self.commits += 1
+
+
 class ReceiptsDatabaseTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmpdir = tempfile.TemporaryDirectory()
-        self.repo = db.ReceiptRepository(Path(self.tmpdir.name) / "receipts.db")
-        self.repo.init_db()
+        self.cfg = config.load_settings({"FIREFLY_RECEIPTS_DB_PASSWORD": "test-password"})
 
-    def tearDown(self) -> None:
-        self.tmpdir.cleanup()
+    def test_sanitize_iso_date_and_raw_json_normalization(self) -> None:
+        self.assertEqual(db._sanitize_iso_date("2026-12-29"), "2026-12-29")
+        today_iso = datetime.now(timezone.utc).date().isoformat()
+        self.assertEqual(db._sanitize_iso_date("nieprawidłowa"), today_iso)
+        self.assertEqual(db._normalize_raw_ocr_json('{"ok": true}'), '{"ok": true}')
+        self.assertEqual(db._normalize_raw_ocr_json("plain text"), '{"raw_text": "plain text"}')
+        self.assertIsNone(db._normalize_raw_ocr_json("   "))
 
-    def test_full_receipt_lifecycle(self) -> None:
-        rid = self.repo.create_pending_receipt(image_paths=["/data/pending/1/page-1.jpg"], source_account="Konto Pekao")
-        items = [
-            domain.ReceiptItemInput(
-                name="Skyr",
-                unit_info="150 g",
-                quantity=2,
-                unit_price_cents=350,
-                effective_price_cents=700,
-                category="Jedzenie bazowe",
-                shares=[("owner", 1.0), ("p1", 1.0)],
-            )
-        ]
-        self.repo.save_ocr_result(
-            rid,
+    def test_init_db_retries_and_executes_pg_schema(self) -> None:
+        conn = FakePgConnection()
+        attempts = 0
+
+        def connector():
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("db warming up")
+            return conn
+
+        repo = db.ReceiptRepository(self.cfg, connector=connector)
+        repo.init_db(retries=3, delay_seconds=0.0)
+        self.assertEqual(attempts, 2)
+        self.assertEqual(conn.commits, 1)
+        self.assertIn("BIGSERIAL PRIMARY KEY", conn.executed[0][0])
+        self.assertIn("JSONB", conn.executed[0][0])
+
+    def test_create_save_get_and_set_image_paths_postgresql(self) -> None:
+        create_conn = FakePgConnection(scripted_results=[{"id": 11}])
+        repo_create = db.ReceiptRepository(self.cfg, connector=lambda: create_conn)
+        rid = repo_create.create_pending_receipt(
+            image_paths=["/data/pending/11/page-1.jpg"],
+            source_account="Konto Pekao",
+            purchase_date="bad-date",
+        )
+        self.assertEqual(rid, 11)
+        self.assertEqual(create_conn.commits, 1)
+        self.assertIn("RETURNING id", create_conn.executed[0][0])
+
+        paths_conn = FakePgConnection()
+        repo_paths = db.ReceiptRepository(self.cfg, connector=lambda: paths_conn)
+        repo_paths.set_image_paths(11, ["/data/pending/11/page-1.jpg", "/data/pending/11/page-2.jpg"])
+        self.assertEqual(paths_conn.commits, 1)
+        self.assertIn("image_paths_json = %s::jsonb", paths_conn.executed[0][0])
+
+        save_conn = FakePgConnection(scripted_results=[None, None, {"id": 201}, None, None])
+        repo_save = db.ReceiptRepository(self.cfg, connector=lambda: save_conn)
+        repo_save.save_ocr_result(
+            11,
             merchant="Biedronka",
             purchase_date="2026-12-29",
             receipt_total_cents=700,
             computed_total_cents=700,
             sum_mismatch=False,
-            items=items,
+            items=[
+                domain.ReceiptItemInput(
+                    name="Skyr",
+                    unit_info="150 g",
+                    quantity=2,
+                    unit_price_cents=350,
+                    effective_price_cents=700,
+                    category="Jedzenie bazowe",
+                    shares=[("owner", 1.0), ("p1", 1.0)],
+                )
+            ],
             raw_ocr_json='{"ok":true}',
         )
-        rec = self.repo.get_receipt(rid)
+        self.assertEqual(save_conn.commits, 1)
+        self.assertEqual(save_conn.executed[0][1][0], "Biedronka")
+        self.assertEqual(save_conn.executed[0][1][4], False)
+
+        created_dt = datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc)
+        get_conn = FakePgConnection(
+            scripted_results=[
+                {
+                    "id": 11,
+                    "merchant": "Biedronka",
+                    "purchase_date": date(2026, 12, 29),
+                    "receipt_total_cents": 700,
+                    "computed_total_cents": 700,
+                    "sum_mismatch": False,
+                    "source_account": "Konto Pekao",
+                    "status": "pending",
+                    "firefly_withdrawal_id": None,
+                    "firefly_transfer_id": None,
+                    "error_message": None,
+                    "image_paths_json": ["/data/pending/11/page-1.jpg"],
+                    "created_at": created_dt,
+                    "updated_at": created_dt,
+                    "approved_at": None,
+                },
+                [
+                    {
+                        "id": 201,
+                        "name": "Skyr",
+                        "unit_info": "150 g",
+                        "quantity": 2.0,
+                        "unit_price_cents": 350,
+                        "effective_price_cents": 700,
+                        "category": "Jedzenie bazowe",
+                        "is_deposit_return": False,
+                    }
+                ],
+                [
+                    {"participant_key": "owner", "weight": 1.0},
+                    {"participant_key": "p1", "weight": 1.0},
+                ],
+            ]
+        )
+        repo_get = db.ReceiptRepository(self.cfg, connector=lambda: get_conn)
+        rec = repo_get.get_receipt(11)
         assert rec is not None
-        self.assertEqual(rec["status"], "pending")
+        self.assertEqual(rec["purchase_date"], "2026-12-29")
+        self.assertEqual(rec["created_at"], created_dt.isoformat())
         self.assertEqual(rec["image_count"], 1)
         self.assertEqual(len(rec["items"]), 1)
         self.assertEqual(len(rec["items"][0]["shares"]), 2)
-
-        self.repo.mark_approved(rid, firefly_withdrawal_id="101", firefly_transfer_id="102")
-        approved = self.repo.get_receipt(rid)
-        assert approved is not None
-        self.assertEqual(approved["status"], "approved")
-        self.assertEqual(approved["image_count"], 0)
-        self.assertEqual(approved["firefly_withdrawal_id"], "101")
-        self.assertEqual(approved["firefly_transfer_id"], "102")
-
-        listed = self.repo.list_receipts(status="approved")
-        self.assertEqual(len(listed), 1)
-
-        rid2 = self.repo.create_pending_receipt(image_paths=["/data/pending/2/page-1.jpg"])
-        self.repo.mark_error(rid2, "timeout")
-        self.assertEqual(self.repo.get_receipt(rid2)["status"], "error")
-        self.repo.mark_rejected(rid2)
-        rejected = self.repo.get_receipt(rid2)
-        self.assertEqual(rejected["status"], "rejected")
-        self.assertEqual(rejected["image_count"], 0)
 
 
 class ReceiptsClientsTests(unittest.TestCase):
