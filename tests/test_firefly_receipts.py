@@ -464,6 +464,7 @@ class ReceiptsClientsTests(unittest.TestCase):
         self.assertFalse(deposit_item.is_deposit_return)
         self.assertEqual(deposit_item.category, "Energetyki i napoje słodzone")
         self.assertEqual(sum(item.effective_price_cents for item in parsed.items), 798)
+        self.assertIn("kategorią 'Jedzenie bazowe'", clients.build_gemini_prompt())
 
     def test_gemini_client_falls_back_immediately_on_503_without_sleeping(self) -> None:
         calls: list[str] = []

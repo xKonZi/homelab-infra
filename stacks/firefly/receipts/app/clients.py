@@ -68,7 +68,7 @@ def build_gemini_prompt() -> str:
         "3. Dla każdej pozycji podaj czytelną nazwę produktu (name), gramaturę lub objętość jeśli widoczna (unit_info), ilość (quantity), cenę jednostkową (unit_price_pln) i cenę efektywną po rabatach (effective_price_pln).\n"
         "4. Rabaty / opusty / promocje przypisz bezpośrednio do właściwego produktu (obniż effective_price_pln).\n"
         "5. Rozróżnij kaucję pobraną przy zakupie od zwrotu kaucji:\n"
-        "   - Kaucja pobrana przy zakupie (np. 'Opakowanie zwr.', 'Opak. zwrotne', 'Kaucja' bez znaku minus, powiększająca kwotę do zapłaty): zwróć jako normalną pozycję z DODATNIĄ kwotą effective_price_pln, flagą is_deposit_return=false oraz kategorią pasującą do napoju lub 'Jedzenie bazowe'.\n"
+        "   - Kaucja pobrana przy zakupie (np. 'Opakowanie zwr.', 'Opak. zwrotne', 'Kaucja' bez znaku minus, powiększająca kwotę do zapłaty): zwróć jako normalną pozycję z DODATNIĄ kwotą effective_price_pln, flagą is_deposit_return=false oraz kategorią 'Jedzenie bazowe' (aby kaucje pobrane i zwrócone zerowały się w jednej kategorii).\n"
         "   - Zwrot kaucji / bon kaucyjny (np. 'Zwrot butelki', 'Zwrot opakowań', 'Bon kaucyjny', pozycja ze znakiem minus lub pomniejszająca kwotę do zapłaty): zwróć jako osobną pozycję z UJEMNĄ kwotą effective_price_pln, flagą is_deposit_return=true oraz kategorią 'Jedzenie bazowe'.\n"
         "6. Każdą pozycję przypisz dokładnie do jednej z poniższych 14 kategorii:\n"
         f"{categories_text}\n"
