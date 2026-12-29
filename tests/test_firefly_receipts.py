@@ -396,7 +396,7 @@ class ReceiptsClientsTests(unittest.TestCase):
             payload = {"candidates": [{"content": {"parts": [{"text": json.dumps(gemini_json)}]}}]}
             return FakeResponse(200, json.dumps(payload))
 
-        client = clients.GeminiClient(api_key="SECRET_GEMINI_KEY", model="gemini-2.5-flash", opener=fake_open)
+        client = clients.GeminiClient(api_key="SECRET_GEMINI_KEY", model="gemini-3.5-flash-lite", opener=fake_open)
         parsed = client.parse_receipt([b"img1", b"img2"])
         self.assertNotIn("SECRET_GEMINI_KEY", str(captured["url"]))
         self.assertEqual(captured["headers"]["x-goog-api-key"], "SECRET_GEMINI_KEY")

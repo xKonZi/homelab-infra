@@ -102,11 +102,11 @@ class GeminiClient:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         opener: Callable[..., Any] = urllib.request.urlopen,
     ) -> None:
         self.api_key = api_key.strip()
-        self.model = model.strip() or "gemini-2.5-flash"
+        self.model = model.strip() or "gemini-3.5-flash-lite"
         self.opener = opener
 
     def parse_receipt(self, jpeg_images: Sequence[bytes]) -> ParsedReceipt:
