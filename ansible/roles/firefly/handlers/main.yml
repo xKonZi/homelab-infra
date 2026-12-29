@@ -23,15 +23,16 @@
     daemon_reload: true
   when: not ansible_check_mode
 
-- name: Recreate firefly-importer container
+- name: Rebuild and recreate firefly-receipts container
   ansible.builtin.command:
     argv:
       - /usr/bin/docker
       - compose
       - up
       - -d
+      - --build
       - --force-recreate
-      - firefly-importer
+      - firefly-receipts
     chdir: "{{ firefly_stack_dir }}"
   changed_when: true
   when:

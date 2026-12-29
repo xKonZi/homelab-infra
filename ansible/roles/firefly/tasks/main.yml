@@ -1,8 +1,8 @@
 ---
-- name: Deploy Firefly III, PostgreSQL 17, Data Importer, and host jobs
+- name: Deploy Firefly III, PostgreSQL 17, firefly-receipts, and daily cron job
   when: firefly_enabled | bool
   block:
-    - name: Validate required Firefly III secrets are configured
+    - name: Validate required Firefly III and firefly-receipts secrets are configured
       ansible.builtin.assert:
         that:
           - firefly_db_password is defined
@@ -23,44 +23,59 @@
           - firefly_static_cron_token != "CHANGE_ME_FIREFLY_CRON_32CHARS_X"
           - ('"' not in firefly_static_cron_token)
           - ('\n' not in firefly_static_cron_token)
-          - firefly_auto_import_secret is defined
-          - firefly_auto_import_secret is string
-          - firefly_auto_import_secret | length >= 16
-          - firefly_auto_import_secret != "CHANGE_ME_FIREFLY_AUTO_IMPORT_SECRET"
-          - ('"' not in firefly_auto_import_secret)
-          - ('\n' not in firefly_auto_import_secret)
+          - firefly_receipts_api_token is defined
+          - firefly_receipts_api_token is string
+          - firefly_receipts_api_token | length >= 32
+          - firefly_receipts_api_token != "CHANGE_ME_RECEIPTS_API_TOKEN_HEX32"
+          - ('"' not in firefly_receipts_api_token)
+          - ('\n' not in firefly_receipts_api_token)
+          - firefly_receipts_action_secret is defined
+          - firefly_receipts_action_secret is string
+          - firefly_receipts_action_secret | length >= 32
+          - firefly_receipts_action_secret != "CHANGE_ME_RECEIPTS_ACTION_SECRET_HEX32"
+          - ('"' not in firefly_receipts_action_secret)
+          - ('\n' not in firefly_receipts_action_secret)
         quiet: true
         fail_msg: >-
-          Required Firefly III secrets are missing, invalid length, or still use placeholders.
+          Required Firefly III / firefly-receipts secrets are missing, invalid length, or placeholders.
           Define firefly_db_password (>= 32 chars), firefly_app_key (exactly 32 chars),
-          firefly_static_cron_token (exactly 32 chars), and firefly_auto_import_secret (>= 16 chars)
-          in '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
+          firefly_static_cron_token (exactly 32 chars), firefly_receipts_api_token (>= 32 chars),
+          and firefly_receipts_action_secret (>= 32 chars) in
+          '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'
           (or pass --skip-tags firefly).
       no_log: true
 
-    - name: Validate optional Firefly III Data Importer secrets when provided
+    - name: Validate optional firefly-receipts secrets when provided
       ansible.builtin.assert:
         that:
           - >-
-            (firefly_importer_access_token | default('')) | length == 0
+            (firefly_receipts_gemini_api_key | default('')) | length == 0
             or (
-              firefly_importer_access_token is string
-              and firefly_importer_access_token != "CHANGE_ME_FIREFLY_IMPORTER_PAT"
-              and '"' not in firefly_importer_access_token
-              and '\n' not in firefly_importer_access_token
+              firefly_receipts_gemini_api_key is string
+              and firefly_receipts_gemini_api_key != "CHANGE_ME_GEMINI_API_KEY"
+              and '"' not in firefly_receipts_gemini_api_key
+              and '\n' not in firefly_receipts_gemini_api_key
             )
           - >-
-            (firefly_enable_banking_app_id | default('')) | length == 0
+            (firefly_receipts_firefly_token | default('')) | length == 0
             or (
-              firefly_enable_banking_app_id is string
-              and firefly_enable_banking_app_id != "CHANGE_ME_ENABLE_BANKING_APP_ID"
-              and '"' not in firefly_enable_banking_app_id
-              and '\n' not in firefly_enable_banking_app_id
+              firefly_receipts_firefly_token is string
+              and firefly_receipts_firefly_token != "CHANGE_ME_FIREFLY_RECEIPTS_PAT"
+              and '"' not in firefly_receipts_firefly_token
+              and '\n' not in firefly_receipts_firefly_token
+            )
+          - >-
+            (firefly_receipts_participants | default('')) | length == 0
+            or (
+              firefly_receipts_participants is string
+              and '"' not in firefly_receipts_participants
+              and '\n' not in firefly_receipts_participants
             )
         quiet: true
         fail_msg: >-
-          Optional Firefly III Importer secrets contain placeholder values, quotes, or newlines.
-          Verify firefly_importer_access_token and firefly_enable_banking_app_id in
+          Optional firefly-receipts secrets contain placeholder values, quotes, or newlines.
+          Verify firefly_receipts_gemini_api_key, firefly_receipts_firefly_token, and
+          firefly_receipts_participants in
           '{{ homelab_sops_secrets_file | default("~/ops/secops/homelab/g580.sops.yml") }}'.
       no_log: true
 
@@ -76,16 +91,13 @@
       register: firefly_caddy_compose_file_stat
       check_mode: false
 
-    - name: Check if Firefly systemd timers are already deployed on host
+    - name: Check if Firefly cron systemd timer is already deployed on host
       ansible.builtin.stat:
-        path: "{{ item }}"
-      loop:
-        - /etc/systemd/system/firefly-cron.timer
-        - /etc/systemd/system/firefly-autoimport.timer
-      register: firefly_timer_stats
+        path: /etc/systemd/system/firefly-cron.timer
+      register: firefly_cron_timer_stat
       check_mode: false
 
-    - name: Ensure base stack directories exist for Firefly III
+    - name: Ensure base stack directories exist for Firefly III and firefly-receipts
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
@@ -95,6 +107,21 @@
       loop:
         - /srv/stacks
         - "{{ firefly_stack_dir }}"
+        - "{{ firefly_stack_dir }}/receipts"
+        - "{{ firefly_stack_dir }}/receipts/app"
+        - "{{ firefly_stack_dir }}/receipts/app/static"
+        - "{{ firefly_stack_dir }}/receipts/app/templates"
+
+    - name: Ensure firefly-receipts persistent data directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0700"
+      loop:
+        - "{{ firefly_stack_dir }}/receipts-data"
+        - "{{ firefly_stack_dir }}/receipts-data/pending"
 
     - name: Ensure Firefly III upload directory exists for www-data
       ansible.builtin.file:
@@ -103,22 +130,6 @@
         owner: www-data
         group: www-data
         mode: "0700"
-
-    - name: Ensure Firefly III Data Importer directory exists
-      ansible.builtin.file:
-        path: "{{ firefly_stack_dir }}/import"
-        state: directory
-        owner: "{{ admin_user }}"
-        group: www-data
-        mode: "2770"
-
-    - name: Ensure Firefly III secrets directory exists
-      ansible.builtin.file:
-        path: "{{ firefly_stack_dir }}/secrets"
-        state: directory
-        owner: root
-        group: www-data
-        mode: "0750"
 
     - name: Ensure dedicated system group exists for Alpine PostgreSQL containers (GID 70)
       ansible.builtin.group:
@@ -146,27 +157,28 @@
         group: "{{ firefly_pg_system_group }}"
         mode: "0700"
 
-    - name: Deploy optional Enable Banking private key PEM when configured
+    - name: Deploy firefly-receipts build context and application files
       ansible.builtin.copy:
-        content: "{{ firefly_enable_banking_private_key | trim }}\n"
-        dest: "{{ firefly_stack_dir }}/secrets/enable_banking.pem"
-        owner: root
-        group: www-data
-        mode: "0640"
-      when:
-        - (firefly_enable_banking_private_key | default('') | trim | length) > 0
-        - (firefly_enable_banking_private_key | default('') | trim) != "CHANGE_ME_ENABLE_BANKING_PRIVATE_KEY_PEM"
-      no_log: true
-      notify: Recreate firefly-importer container
-
-    - name: Remove Enable Banking private key PEM when not configured
-      ansible.builtin.file:
-        path: "{{ firefly_stack_dir }}/secrets/enable_banking.pem"
-        state: absent
-      when: >-
-        (firefly_enable_banking_private_key | default('') | trim | length) == 0
-        or (firefly_enable_banking_private_key | default('') | trim) == "CHANGE_ME_ENABLE_BANKING_PRIVATE_KEY_PEM"
-      notify: Recreate firefly-importer container
+        src: "{{ firefly_local_stack_dir }}/receipts/{{ item }}"
+        dest: "{{ firefly_stack_dir }}/receipts/{{ item }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop:
+        - Dockerfile
+        - requirements.txt
+        - app/__init__.py
+        - app/config.py
+        - app/domain.py
+        - app/db.py
+        - app/clients.py
+        - app/images.py
+        - app/main.py
+        - app/static/style.css
+        - app/static/app.js
+        - app/templates/index.html
+        - app/templates/receipt.html
+      notify: Rebuild and recreate firefly-receipts container
 
     - name: Deploy Firefly III Docker Compose manifest
       ansible.builtin.copy:
@@ -208,14 +220,15 @@
         mode: "0750"
       when: backup_enabled | bool
 
-    - name: Start Firefly III, PostgreSQL 17, and Data Importer stack
+    - name: Build and start Firefly III, PostgreSQL 17, and firefly-receipts stack
       community.docker.docker_compose_v2:
         project_src: "{{ firefly_stack_dir }}"
+        build: policy
         pull: missing
         state: present
       when: not ansible_check_mode or firefly_compose_file_stat.stat.exists
 
-    - name: Deploy Caddy reverse proxy snippet for Firefly III
+    - name: Deploy Caddy reverse proxy snippet for Firefly III and firefly-receipts
       ansible.builtin.copy:
         src: "{{ firefly_caddy_snippet_src }}"
         dest: "{{ firefly_caddy_snippet_dest }}"
@@ -225,7 +238,7 @@
       when: caddy_enabled | bool
       notify: Reload Caddy for firefly
 
-    - name: Deploy host-side 0-token Firefly III cron and autoimport jobs
+    - name: Deploy host-side 0-token Firefly III daily cron job
       when: firefly_jobs_enabled | bool
       block:
         - name: Ensure Firefly jobs environment directory exists
@@ -253,7 +266,7 @@
             mode: "0640"
           no_log: true
 
-        - name: Deploy Firefly jobs runner script
+        - name: Deploy Firefly cron runner script
           ansible.builtin.copy:
             src: firefly-jobs.py
             dest: "{{ firefly_jobs_script_path }}"
@@ -261,7 +274,7 @@
             group: root
             mode: "0755"
 
-        - name: Deploy systemd service and timer units for Firefly III jobs
+        - name: Deploy systemd service and timer units for Firefly III cron
           ansible.builtin.template:
             src: "{{ item.src }}"
             dest: "/etc/systemd/system/{{ item.dest }}"
@@ -273,10 +286,6 @@
               dest: firefly-cron.service
             - src: firefly-cron.timer.j2
               dest: firefly-cron.timer
-            - src: firefly-autoimport.service.j2
-              dest: firefly-autoimport.service
-            - src: firefly-autoimport.timer.j2
-              dest: firefly-autoimport.timer
           notify: Reload systemd for firefly
 
         - name: Enable and start Firefly III cron systemd timer
@@ -285,12 +294,4 @@
             daemon_reload: true
             enabled: true
             state: started
-          when: not ansible_check_mode or firefly_timer_stats.results[0].stat.exists
-
-        - name: Enable and start Firefly III autoimport systemd timer
-          ansible.builtin.systemd_service:
-            name: firefly-autoimport.timer
-            daemon_reload: true
-            enabled: true
-            state: started
-          when: not ansible_check_mode or firefly_timer_stats.results[1].stat.exists
+          when: not ansible_check_mode or firefly_cron_timer_stat.stat.exists

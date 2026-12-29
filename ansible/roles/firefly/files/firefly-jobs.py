@@ -1,28 +1,26 @@
 #!/usr/bin/env python3
-"""Host-side 0-token job runner for Firefly III cron and Data Importer autoimport.
+"""Host-side 0-token job runner for Firefly III daily scheduled cron.
 
-Runs on the homelab host via systemd timers:
+Runs on the homelab host via systemd timer (`firefly-cron.timer`):
 - `cron`: calls GET <FIREFLY_BASE_URL>/api/v1/cron/<FIREFLY_STATIC_CRON_TOKEN>
-- `autoimport`: checks PSD2 Enable Banking consent expiry from JSON configs in
-  FIREFLY_IMPORT_DIR, then calls POST <FIREFLY_IMPORTER_BASE_URL>/autoimport
 """
 
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import errno
 import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import time
 from typing import Any, Callable
 import urllib.error
 import urllib.parse
 import urllib.request
-import subprocess
 
 RETRY_DELAYS_SECONDS: tuple[float, ...] = (2.0, 5.0)
 TRANSIENT_ERRNOS: frozenset[int] = frozenset(
@@ -36,17 +34,6 @@ TRANSIENT_ERRNOS: frozenset[int] = frozenset(
         errno.ENETUNREACH,
         errno.ETIMEDOUT,
     }
-)
-PSD2_ERROR_KEYWORDS: tuple[str, ...] = (
-    "consent",
-    "expired",
-    "unauthorized",
-    "aspsp",
-    "session",
-    "enable banking",
-    "enable_banking",
-    "401",
-    "403",
 )
 
 
@@ -77,16 +64,10 @@ def load_config(env_file: Path) -> dict[str, str]:
     cfg = parse_env_file(env_file)
     keys = (
         "FIREFLY_BASE_URL",
-        "FIREFLY_IMPORTER_BASE_URL",
         "FIREFLY_STATIC_CRON_TOKEN",
-        "FIREFLY_AUTO_IMPORT_SECRET",
-        "FIREFLY_IMPORTER_ACCESS_TOKEN_SET",
-        "FIREFLY_IMPORT_DIR",
         "FIREFLY_JOBS_STATE_DIR",
-        "FIREFLY_PSD2_WARN_DAYS",
         "HOMELAB_NOTIFY_BIN",
         "FIREFLY_NTFY_ALERTS_TOPIC",
-        "FIREFLY_NTFY_REMINDERS_TOPIC",
     )
     for key in keys:
         if key in os.environ and os.environ[key] != "":
@@ -190,125 +171,6 @@ def write_marker(path: Path, content: str) -> None:
     os.replace(tmp, path)
 
 
-def parse_valid_until_value(value: Any) -> datetime | None:
-    """Parse a valid_until value from Unix epoch or ISO-8601/RFC3339 string."""
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        # Ignore implausible small numbers or millisecond epochs safely.
-        ts = float(value)
-        if ts > 1e12:
-            ts /= 1000.0
-        if ts <= 0:
-            return None
-        try:
-            return datetime.fromtimestamp(ts, tz=timezone.utc)
-        except (OverflowError, OSError, ValueError):
-            return None
-    if isinstance(value, str):
-        raw = value.strip()
-        if not raw:
-            return None
-        if raw.isdigit():
-            return parse_valid_until_value(int(raw))
-        normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
-        try:
-            dt = datetime.fromisoformat(normalized)
-        except ValueError:
-            return None
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    return None
-
-
-def find_valid_until_timestamps(obj: Any) -> list[datetime]:
-    """Recursively collect all parseable valid_until timestamps from a JSON object."""
-    results: list[datetime] = []
-    if isinstance(obj, dict):
-        for key, value in obj.items():
-            if key == "valid_until":
-                parsed = parse_valid_until_value(value)
-                if parsed is not None:
-                    results.append(parsed)
-            else:
-                results.extend(find_valid_until_timestamps(value))
-    elif isinstance(obj, list):
-        for item in obj:
-            results.extend(find_valid_until_timestamps(item))
-    return results
-
-
-def check_psd2_consents(
-    json_files: list[Path],
-    *,
-    now: datetime,
-    warn_days: int,
-    state_dir: Path,
-    notify_bin: str,
-    reminders_topic: str,
-    dry_run: bool,
-) -> list[tuple[str, datetime]]:
-    """Inspect JSON import configs for expiring/expired PSD2 consents.
-
-    Sends at most one reminder per UTC/local calendar date via marker file.
-    Returns list of (filename, valid_until) findings.
-    """
-    cutoff = now + timedelta(days=warn_days)
-    findings: list[tuple[str, datetime]] = []
-    for path in json_files:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            print(f"WARN: could not parse JSON config '{path.name}': {exc}", file=sys.stderr)
-            continue
-        for dt in find_valid_until_timestamps(payload):
-            if dt <= cutoff:
-                findings.append((path.name, dt))
-
-    if not findings:
-        return []
-
-    today_str = now.date().isoformat()
-    marker = state_dir / "psd2-reminder-date"
-    if marker.is_file() and marker.read_text(encoding="utf-8").strip() == today_str:
-        print(f"INFO: PSD2 reminder already sent today ({today_str}); skipping duplicate.")
-        return findings
-
-    has_expired = any(dt <= now for _, dt in findings)
-    priority = "high" if has_expired else "default"
-    title = (
-        "Firefly III: zgoda PSD2 wygasła"
-        if has_expired
-        else "Firefly III: zgoda PSD2 wkrótce wygasa"
-    )
-    details = ", ".join(f"{name} ({dt.date().isoformat()})" for name, dt in findings)
-    message = (
-        f"Sprawdź połączenie Enable Banking dla: {details}. "
-        "Odnów zgodę na https://import.home.konzi.dev"
-    )
-    send_notify(
-        notify_bin,
-        reminders_topic,
-        priority,
-        "bank,warning" if has_expired else "bank,calendar",
-        title,
-        message,
-        dry_run=dry_run,
-    )
-    if not dry_run:
-        write_marker(marker, today_str + "\n")
-    return findings
-
-
-def is_psd2_error(status: int, body: str) -> bool:
-    """Classify HTTP/API errors likely caused by Enable Banking PSD2 consent expiry."""
-    if status in {401, 403}:
-        return True
-    lowered = body.lower()
-    return any(keyword in lowered for keyword in PSD2_ERROR_KEYWORDS)
-
-
 def extract_error_detail(body: str) -> str:
     """Extract concise human-readable error message from JSON or plain text body."""
     stripped = body.strip()
@@ -340,7 +202,7 @@ def run_cron(
     state_dir = Path(cfg.get("FIREFLY_JOBS_STATE_DIR", "/var/lib/firefly-jobs"))
     notify_bin = cfg.get("HOMELAB_NOTIFY_BIN", "/usr/local/bin/homelab-notify")
     alerts_topic = cfg.get("FIREFLY_NTFY_ALERTS_TOPIC", "alerts")
-    secrets = [token, cfg.get("FIREFLY_AUTO_IMPORT_SECRET", "")]
+    secrets = [token]
 
     if not token:
         print("ERROR: FIREFLY_STATIC_CRON_TOKEN is not configured.", file=sys.stderr)
@@ -406,133 +268,9 @@ def run_cron(
     return 0
 
 
-def run_autoimport(
-    cfg: dict[str, str],
-    *,
-    dry_run: bool = False,
-    notify_on_error: bool = False,
-    opener: Callable[..., Any] = urllib.request.urlopen,
-    sleeper: Callable[[float], None] = time.sleep,
-    now: datetime | None = None,
-) -> int:
-    """Check PSD2 consents and trigger Firefly III Data Importer /autoimport."""
-    current_time = now or datetime.now(timezone.utc)
-    base_url = cfg.get("FIREFLY_IMPORTER_BASE_URL", "https://import.home.konzi.dev").rstrip("/")
-    secret = cfg.get("FIREFLY_AUTO_IMPORT_SECRET", "")
-    token_set = cfg.get("FIREFLY_IMPORTER_ACCESS_TOKEN_SET", "0").strip()
-    import_dir = Path(cfg.get("FIREFLY_IMPORT_DIR", "/srv/stacks/firefly/import"))
-    state_dir = Path(cfg.get("FIREFLY_JOBS_STATE_DIR", "/var/lib/firefly-jobs"))
-    warn_days = int(cfg.get("FIREFLY_PSD2_WARN_DAYS", "7"))
-    notify_bin = cfg.get("HOMELAB_NOTIFY_BIN", "/usr/local/bin/homelab-notify")
-    alerts_topic = cfg.get("FIREFLY_NTFY_ALERTS_TOPIC", "alerts")
-    reminders_topic = cfg.get("FIREFLY_NTFY_REMINDERS_TOPIC", "reminders")
-    secrets = [secret, cfg.get("FIREFLY_STATIC_CRON_TOKEN", "")]
-
-    if token_set not in {"1", "true", "True", "yes"}:
-        print("INFO: Firefly Importer access token not configured yet (Day-1 mode); skipping autoimport.")
-        return 0
-
-    if not import_dir.is_dir():
-        print(f"INFO: Import directory '{import_dir}' does not exist yet; skipping autoimport.")
-        return 0
-
-    json_files = sorted(import_dir.glob("*.json"))
-    if not json_files:
-        print(f"INFO: No JSON import configs found in '{import_dir}'; skipping autoimport.")
-        return 0
-
-    check_psd2_consents(
-        json_files,
-        now=current_time,
-        warn_days=warn_days,
-        state_dir=state_dir,
-        notify_bin=notify_bin,
-        reminders_topic=reminders_topic,
-        dry_run=dry_run,
-    )
-
-    if not secret:
-        print("ERROR: FIREFLY_AUTO_IMPORT_SECRET is not configured.", file=sys.stderr)
-        return 1
-
-    if dry_run:
-        print(f"[DRY-RUN] POST {base_url}/autoimport (configs={len(json_files)})")
-        return 0
-
-    marker = state_dir / "autoimport-failed"
-    payload = urllib.parse.urlencode({"secret": secret, "directory": "/import"}).encode("utf-8")
-    url = f"{base_url}/autoimport"
-    try:
-        status, body = http_request_with_retry(
-            url,
-            method="POST",
-            headers={
-                "Accept": "application/json",
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-            data=payload,
-            timeout=180.0,
-            opener=opener,
-            sleeper=sleeper,
-        )
-    except Exception as exc:
-        err_msg = redact_secrets(str(exc), secrets)
-        print(f"ERROR: Firefly autoimport request failed: {err_msg}", file=sys.stderr)
-        if notify_on_error:
-            send_notify(
-                notify_bin,
-                alerts_topic,
-                "high",
-                "rotating_light,bank",
-                "Firefly III autoimport failed",
-                f"Błąd połączenia z Data Importerem: {err_msg}",
-            )
-            write_marker(marker, f"{current_time.isoformat()} {err_msg}\n")
-        return 1
-
-    body_error = ""
-    try:
-        parsed_body = json.loads(body) if body.strip() else {}
-    except ValueError:
-        parsed_body = {}
-    if isinstance(parsed_body, dict) and parsed_body.get("error"):
-        body_error = str(parsed_body["error"])
-
-    if status != 200 or body_error:
-        detail = redact_secrets(body_error or extract_error_detail(body), secrets)
-        print(f"ERROR: Firefly autoimport failed (HTTP {status}): {detail}", file=sys.stderr)
-        if notify_on_error:
-            if is_psd2_error(status, detail):
-                title = "Firefly III: błąd autoryzacji PSD2 / Enable Banking"
-                message = (
-                    f"Autoimport nie powiódł się (HTTP {status}: {detail}). "
-                    "Odnów zgodę banku na https://import.home.konzi.dev"
-                )
-            else:
-                title = "Firefly III autoimport failed"
-                message = f"Autoimport zwrócił błąd (HTTP {status}): {detail}"
-            send_notify(notify_bin, alerts_topic, "high", "rotating_light,bank", title, message)
-            write_marker(marker, f"{current_time.isoformat()} HTTP {status}: {detail}\n")
-        return 1
-
-    print(f"OK: Firefly III autoimport succeeded (HTTP 200, configs={len(json_files)}).")
-    if marker.is_file():
-        if notify_on_error:
-            send_notify(
-                notify_bin,
-                alerts_topic,
-                "low",
-                "white_check_mark,bank",
-                "Firefly III autoimport recovered",
-                "Automatyczny import transakcji Firefly III ponownie działa poprawnie.",
-            )
-        marker.unlink(missing_ok=True)
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Firefly III host job runner")
-    parser.add_argument("command", choices=("cron", "autoimport"), help="Job to execute")
+    parser = argparse.ArgumentParser(description="Firefly III host cron runner")
+    parser.add_argument("command", choices=("cron",), help="Job to execute")
     parser.add_argument(
         "--env-file",
         type=Path,
@@ -551,9 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = load_config(args.env_file)
-    if args.command == "cron":
-        return run_cron(cfg, dry_run=args.dry_run, notify_on_error=args.notify_on_error)
-    return run_autoimport(cfg, dry_run=args.dry_run, notify_on_error=args.notify_on_error)
+    return run_cron(cfg, dry_run=args.dry_run, notify_on_error=args.notify_on_error)
 
 
 if __name__ == "__main__":

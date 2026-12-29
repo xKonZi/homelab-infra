@@ -1,12 +1,6 @@
 # Managed by Ansible (homelab-infra, role: firefly) — do not edit manually
 FIREFLY_BASE_URL={{ firefly_base_url }}
-FIREFLY_IMPORTER_BASE_URL={{ firefly_importer_base_url }}
 FIREFLY_STATIC_CRON_TOKEN={{ firefly_static_cron_token }}
-FIREFLY_AUTO_IMPORT_SECRET={{ firefly_auto_import_secret }}
-FIREFLY_IMPORTER_ACCESS_TOKEN_SET={{ '1' if ((firefly_importer_access_token | default('') | length) > 0) else '0' }}
-FIREFLY_IMPORT_DIR={{ firefly_stack_dir }}/import
 FIREFLY_JOBS_STATE_DIR={{ firefly_jobs_state_dir }}
-FIREFLY_PSD2_WARN_DAYS={{ firefly_psd2_warn_days }}
 HOMELAB_NOTIFY_BIN={{ ntfy_notify_script_path }}
 FIREFLY_NTFY_ALERTS_TOPIC={{ ntfy_topics.alerts }}
-FIREFLY_NTFY_REMINDERS_TOPIC={{ ntfy_topics.reminders }}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Paragony — firefly-receipts</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>firefly-receipts</span>
+        <span class="brand-sub">Model Live</span>
+      </div>
+      <a class="btn btn-ghost btn-sm" href="{{ firefly_url }}" target="_blank" rel="noopener">Firefly III ↗</a>
+    </div>
+  </header>
+
+  <main class="container">
+    {% if not gemini_configured or not firefly_configured %}
+    <div class="banner banner-warning">
+      Konfiguracja Dnia 1b w toku:
+      {% if not gemini_configured %}brak klucza <strong>GEMINI_API_KEY</strong>{% endif %}
+      {% if not gemini_configured and not firefly_configured %} · {% endif %}
+      {% if not firefly_configured %}brak tokena <strong>FIREFLY_RECEIPTS_FIREFLY_TOKEN</strong>{% endif %}.
+    </div>
+    {% endif %}
+
+    <section class="lt-glass-card">
+      <h2 class="section-title">+ Nowy paragon (1–4 zdjęcia)</h2>
+      <div class="upload-row">
+        <label class="btn" for="upload-files">Wybierz / zrób zdjęcia</label>
+        <input id="upload-files" type="file" accept="image/*" multiple class="hidden" />
+        <select id="upload-account" aria-label="Konto źródłowe">
+          {% for acc in source_accounts %}
+          <option value="{{ acc }}" {% if acc == default_source_account %}selected{% endif %}>{{ acc }}</option>
+          {% endfor %}
+        </select>
+        <button id="upload-submit" type="button" class="btn btn-primary" disabled>Wyślij do OCR</button>
+      </div>
+      <div id="upload-thumbs" class="thumbs"></div>
+      <div id="upload-status" class="hidden" style="margin-top: 10px;"></div>
+    </section>
+
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" data-status="pending">Oczekujące</button>
+      <button type="button" class="tab" data-status="approved">Zatwierdzone</button>
+      <button type="button" class="tab" data-status="error">Błędy</button>
+      <button type="button" class="tab" data-status="all">Wszystkie</button>
+    </div>
+
+    <section id="receipt-list" class="receipt-list"></section>
+  </main>
+
+  <script src="/static/app.js"></script>
+  <script>
+    window.FireflyReceipts.initIndexPage({
+      uiToken: {{ ui_token | tojson }},
+      fireflyUrl: {{ firefly_url | tojson }}
+    });
+  </script>
+</body>
+</html>

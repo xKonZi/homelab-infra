@@ -1,10 +1,10 @@
-# Reverse proxy for Firefly III and Data Importer (Tier 1, life/budget)
+# Reverse proxy for Firefly III and firefly-receipts (Tier 1, life/budget, Model Live)
 @firefly host budget.home.konzi.dev
 handle @firefly {
 	reverse_proxy firefly:8080
 }
 
-@firefly_importer host import.home.konzi.dev
-handle @firefly_importer {
-	reverse_proxy firefly-importer:8080
+@firefly_receipts host receipts.home.konzi.dev
+handle @firefly_receipts {
+	reverse_proxy firefly-receipts:8000
 }

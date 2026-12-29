@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Paragon #{{ receipt_id }} — firefly-receipts</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <a href="/" class="btn btn-ghost btn-sm">← Lista</a>
+        <span>Paragon #{{ receipt_id }}</span>
+      </div>
+      <button type="button" id="btn-retry" class="btn btn-sm hidden">Ponów OCR</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="status-banner"></div>
+
+    <div id="receipt-editor" class="hidden">
+      <section class="lt-glass-card">
+        <h2 class="section-title">Nagłówek i konto źródłowe</h2>
+        <div class="grid-3">
+          <label class="field">Sklep
+            <input type="text" id="field-merchant" placeholder="Nazwa sklepu" />
+          </label>
+          <label class="field">Data zakupu
+            <input type="date" id="field-date" />
+          </label>
+          <label class="field">SUMA z paragonu (zł)
+            <input type="text" id="field-total" placeholder="0,00" />
+          </label>
+        </div>
+        <div style="margin-top: 12px;">
+          <div class="muted" style="margin-bottom: 6px;">Konto źródłowe:</div>
+          <div id="account-chips" class="chip-row"></div>
+        </div>
+      </section>
+
+      <section class="lt-glass-card">
+        <h2 class="section-title">Szybki skład dla wszystkich pozycji</h2>
+        <div class="chip-row">
+          <button type="button" class="chip" data-bulk="owner">Tylko ja</button>
+          <button type="button" class="chip" data-bulk="all">Wszyscy</button>
+          <button type="button" class="chip" data-bulk="owner_p1">{{ participants[0].label }} + {{ participants[1].label }}</button>
+          <button type="button" class="chip" data-bulk="owner_p2">{{ participants[0].label }} + {{ participants[2].label }}</button>
+        </div>
+      </section>
+
+      <section class="lt-glass-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <h2 class="section-title" style="margin: 0;">Pozycje i podział</h2>
+          <button type="button" id="btn-add-item" class="btn btn-sm">+ Dodaj pozycję</button>
+        </div>
+        <div id="items-container"></div>
+      </section>
+
+      <section class="lt-glass-card">
+        <h2 class="section-title">Podsumowanie księgowe na żywo</h2>
+        <div id="accounting-summary"></div>
+      </section>
+
+      <section class="lt-glass-card">
+        <details>
+          <summary style="cursor: pointer; font-weight: 600;">Podgląd zdjęć paragonu</summary>
+          <div id="gallery-container" class="gallery-grid"></div>
+        </details>
+      </section>
+    </div>
+  </main>
+
+  <div class="sticky-actions">
+    <div class="sticky-actions-inner">
+      <button type="button" id="btn-reject" class="btn btn-danger btn-sm">Odrzuć</button>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" id="btn-save" class="btn">Zapisz zmiany</button>
+        <button type="button" id="btn-approve" class="btn btn-primary">Zatwierdź i wyślij</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+  <script>
+    window.FireflyReceipts.initReceiptPage({
+      receiptId: {{ receipt_id }},
+      uiToken: {{ ui_token | tojson }},
+      fireflyUrl: {{ firefly_url | tojson }},
+      categories: {{ categories | tojson }},
+      sourceAccounts: {{ source_accounts | tojson }},
+      settleUpAccount: {{ settle_up_account | tojson }},
+      participants: {{ participants | tojson }}
+    });
+  </script>
+</body>
+</html>

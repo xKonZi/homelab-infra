@@ -83,13 +83,19 @@ services:
       - proxy
       - firefly_internal
 
-  firefly-importer:
-    image: fireflyiii/data-importer:version-2.3.12
-    container_name: firefly-importer
+  firefly-receipts:
+    build:
+      context: ./receipts
+      dockerfile: Dockerfile
+    image: homelab-firefly-receipts:local
+    container_name: firefly-receipts
     restart: unless-stopped
-    stop_signal: SIGINT
-    user: "33:33"
+    user: "1000:1000"
+    init: true
     mem_limit: 256m
+    read_only: true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=1777
     cap_drop:
       - ALL
     security_opt:
@@ -99,34 +105,28 @@ services:
         condition: service_healthy
     environment:
       - TZ=Europe/Warsaw
-      - APP_ENV=production
-      - APP_DEBUG=false
-      - LOG_CHANNEL=stdout
-      - LOG_LEVEL=notice
-      - LOG_RETURN_JSON=false
-      - TRUSTED_PROXIES=**
-      - EXPECT_SECURE_URL=true
-      - FIREFLY_III_URL=http://firefly:8080
-      - VANITY_URL=https://budget.home.konzi.dev
-      - FALLBACK_LOCALE=pl_PL
-      - IGNORE_DUPLICATE_ERRORS=true
-      - VERIFY_TLS_SECURITY=true
-      - CAN_POST_AUTOIMPORT=true
-      - CAN_POST_FILES=false
-      - IMPORT_DIR_ALLOWLIST=/import
-      - AUTO_IMPORT_SECRET=${FIREFLY_AUTO_IMPORT_SECRET:?FIREFLY_AUTO_IMPORT_SECRET must be set}
-      - FIREFLY_III_ACCESS_TOKEN=${FIREFLY_IMPORTER_ACCESS_TOKEN:-}
-      - ENABLE_BANKING_APP_ID=${FIREFLY_ENABLE_BANKING_APP_ID:-}
-      - ENABLE_BANKING_PRIVATE_KEY=${FIREFLY_ENABLE_BANKING_PRIVATE_KEY:-}
+      - FIREFLY_RECEIPTS_DATA_DIR=/data
+      - FIREFLY_RECEIPTS_PUBLIC_URL=${FIREFLY_RECEIPTS_PUBLIC_URL:-https://receipts.home.konzi.dev}
+      - FIREFLY_PUBLIC_URL=${FIREFLY_PUBLIC_URL:-https://budget.home.konzi.dev}
+      - FIREFLY_INTERNAL_URL=http://firefly:8080
+      - FIREFLY_RECEIPTS_FIREFLY_TOKEN=${FIREFLY_RECEIPTS_FIREFLY_TOKEN:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+      - NTFY_INTERNAL_URL=http://ntfy:8080
+      - NTFY_TOKEN=${NTFY_TOKEN:-}
+      - NTFY_TOPIC=${NTFY_TOPIC:-jobs}
+      - NTFY_ALERTS_TOPIC=${NTFY_ALERTS_TOPIC:-alerts}
+      - FIREFLY_RECEIPTS_API_TOKEN=${FIREFLY_RECEIPTS_API_TOKEN:?FIREFLY_RECEIPTS_API_TOKEN must be set}
+      - FIREFLY_RECEIPTS_ACTION_SECRET=${FIREFLY_RECEIPTS_ACTION_SECRET:?FIREFLY_RECEIPTS_ACTION_SECRET must be set}
+      - FIREFLY_RECEIPTS_PARTICIPANTS=${FIREFLY_RECEIPTS_PARTICIPANTS:-}
     volumes:
-      - ./import:/import
-      - ./secrets:/run/secrets/firefly:ro
+      - ./receipts-data:/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
       interval: 60s
-      timeout: 15s
+      timeout: 10s
       retries: 3
-      start_period: 45s
+      start_period: 20s
     networks:
       - proxy
       - firefly_internal
