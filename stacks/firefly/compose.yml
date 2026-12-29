@@ -119,6 +119,8 @@ services:
       - FIREFLY_RECEIPTS_FIREFLY_TOKEN=${FIREFLY_RECEIPTS_FIREFLY_TOKEN:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      - GEMINI_FALLBACK_MODELS=${GEMINI_FALLBACK_MODELS:-gemini-3.1-flash-lite,gemini-flash-lite-latest}
+      - GEMINI_RETRY_SECONDS=${GEMINI_RETRY_SECONDS:-60}
       - NTFY_INTERNAL_URL=http://ntfy:8080
       - NTFY_TOKEN=${NTFY_TOKEN:-}
       - NTFY_TOPIC=${NTFY_TOPIC:-jobs}

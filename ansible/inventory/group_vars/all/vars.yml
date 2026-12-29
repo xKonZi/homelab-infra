@@ -266,6 +266,8 @@ firefly_caddy_snippet_dest: "{{ caddy_stack_dir }}/conf.d/60-firefly.caddy"
 firefly_base_url: "https://budget.home.konzi.dev"
 firefly_receipts_base_url: "https://receipts.home.konzi.dev"
 firefly_receipts_gemini_model: "gemini-3.5-flash-lite"
+firefly_receipts_gemini_fallback_models: "gemini-3.1-flash-lite,gemini-flash-lite-latest"
+firefly_receipts_gemini_retry_seconds: 60
 firefly_receipts_ntfy_topic: "{{ ntfy_topics.jobs }}"
 firefly_receipts_ntfy_alerts_topic: "{{ ntfy_topics.alerts }}"
 firefly_site_owner: "admin@home.konzi.dev"

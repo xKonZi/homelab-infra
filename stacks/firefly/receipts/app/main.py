@@ -190,7 +190,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not jpeg_bytes_list:
                 raise ClientError("Nie znaleziono tymczasowych plików zdjęć na dysku.")
 
-            gemini = GeminiClient(api_key=cfg.gemini_api_key, model=cfg.gemini_model)
+            gemini = GeminiClient(
+                api_key=cfg.gemini_api_key,
+                model=cfg.gemini_model,
+                fallback_models=cfg.gemini_fallback_models,
+                max_retry_seconds=cfg.gemini_retry_seconds,
+            )
             parsed = gemini.parse_receipt(jpeg_bytes_list)
             math = validate_receipt_math(parsed.receipt_total_cents, parsed.items)
             purchase_date = parsed.purchase_date or receipt["purchase_date"]
@@ -341,6 +346,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "firefly_configured": cfg.firefly_configured,
             "gemini_configured": cfg.gemini_configured,
             "gemini_model": cfg.gemini_model,
+            "gemini_fallback_models": list(cfg.gemini_fallback_models),
+            "gemini_retry_seconds": cfg.gemini_retry_seconds,
             "ntfy_configured": cfg.ntfy_configured,
         }
 

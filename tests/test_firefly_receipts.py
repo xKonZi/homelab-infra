@@ -75,6 +75,26 @@ class ReceiptsConfigTests(unittest.TestCase):
             },
         )
 
+    def test_gemini_fallback_models_and_retry_seconds_parsing(self) -> None:
+        default_cfg = config.load_settings({})
+        self.assertEqual(default_cfg.gemini_model, "gemini-3.5-flash-lite")
+        self.assertEqual(default_cfg.gemini_fallback_models, ("gemini-3.1-flash-lite", "gemini-flash-lite-latest"))
+        self.assertEqual(default_cfg.gemini_retry_seconds, 60.0)
+
+        disabled_cfg = config.load_settings({"GEMINI_FALLBACK_MODELS": "   ", "GEMINI_RETRY_SECONDS": "bad"})
+        self.assertEqual(disabled_cfg.gemini_fallback_models, ())
+        self.assertEqual(disabled_cfg.gemini_retry_seconds, 60.0)
+
+        custom_cfg = config.load_settings(
+            {
+                "GEMINI_MODEL": "gemini-3.5-flash-lite",
+                "GEMINI_FALLBACK_MODELS": "gemini-3.5-flash-lite, model-b, model-c, model-b",
+                "GEMINI_RETRY_SECONDS": "45",
+            }
+        )
+        self.assertEqual(custom_cfg.gemini_fallback_models, ("model-b", "model-c"))
+        self.assertEqual(custom_cfg.gemini_retry_seconds, 45.0)
+
 
 class ReceiptsDomainTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -406,6 +426,203 @@ class ReceiptsClientsTests(unittest.TestCase):
         self.assertEqual(parsed.items[0].category, "Jedzenie bazowe")
         self.assertEqual(parsed.items[1].effective_price_cents, -50)
         self.assertEqual(parsed.items[1].category, "Jedzenie bazowe")
+
+    def test_gemini_client_keeps_charged_deposit_positive_when_total_matches(self) -> None:
+        def fake_open(req, timeout=30):
+            gemini_json = {
+                "merchant": "Społem",
+                "purchase_date": "2026-12-21",
+                "total_pln": 7.98,
+                "items": [
+                    {
+                        "name": "NAPÓJ ENERG. BLACK MOJTO",
+                        "effective_price_pln": 3.49,
+                        "category": "Energetyki i napoje słodzone",
+                        "is_deposit_return": False,
+                    },
+                    {
+                        "name": "BATON KIT KAT",
+                        "effective_price_pln": 3.99,
+                        "category": "Przekąski, słodycze i gotowce",
+                        "is_deposit_return": False,
+                    },
+                    {
+                        "name": "Opakowanie zwr.",
+                        "effective_price_pln": 0.50,
+                        "category": "Energetyki i napoje słodzone",
+                        "is_deposit_return": True,
+                    },
+                ],
+            }
+            payload = {"candidates": [{"content": {"parts": [{"text": json.dumps(gemini_json)}]}}]}
+            return FakeResponse(200, json.dumps(payload))
+
+        client = clients.GeminiClient(api_key="SECRET_GEMINI_KEY", model="gemini-3.5-flash-lite", opener=fake_open)
+        parsed = client.parse_receipt([b"img1"])
+        deposit_item = parsed.items[2]
+        self.assertEqual(deposit_item.effective_price_cents, 50)
+        self.assertFalse(deposit_item.is_deposit_return)
+        self.assertEqual(deposit_item.category, "Energetyki i napoje słodzone")
+        self.assertEqual(sum(item.effective_price_cents for item in parsed.items), 798)
+
+    def test_gemini_client_falls_back_immediately_on_503_without_sleeping(self) -> None:
+        calls: list[str] = []
+        sleeps: list[float] = []
+
+        def fake_open(req, timeout=30):
+            calls.append(req.full_url)
+            if "gemini-3.5-flash-lite:" in req.full_url:
+                raise make_http_error(req.full_url, 503, '{"error":{"code":503,"message":"high demand"}}')
+            gemini_json = {
+                "merchant": "Lidl",
+                "purchase_date": "2026-12-29",
+                "total_pln": 5.00,
+                "items": [
+                    {"name": "Chleb", "effective_price_pln": 5.00, "category": "Jedzenie bazowe", "is_deposit_return": False}
+                ],
+            }
+            payload = {"candidates": [{"content": {"parts": [{"text": json.dumps(gemini_json)}]}}]}
+            return FakeResponse(200, json.dumps(payload))
+
+        client = clients.GeminiClient(
+            api_key="SECRET_KEY",
+            model="gemini-3.5-flash-lite",
+            fallback_models=("gemini-3.1-flash-lite",),
+            opener=fake_open,
+            sleep_fn=sleeps.append,
+        )
+        parsed = client.parse_receipt([b"img1"])
+        self.assertEqual(parsed.merchant, "Lidl")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("gemini-3.5-flash-lite:", calls[0])
+        self.assertIn("gemini-3.1-flash-lite:", calls[1])
+        self.assertEqual(sleeps, [])
+
+    def test_gemini_client_retries_for_60s_budget_then_raises(self) -> None:
+        now = 0.0
+        sleeps: list[float] = []
+        calls: list[str] = []
+
+        def fake_monotonic() -> float:
+            return now
+
+        def fake_sleep(seconds: float) -> None:
+            nonlocal now
+            sleeps.append(seconds)
+            now += seconds
+
+        def fake_open(req, timeout=30):
+            calls.append(req.full_url)
+            raise make_http_error(req.full_url, 503, "busy")
+
+        client = clients.GeminiClient(
+            api_key="SECRET_KEY",
+            model="gemini-3.5-flash-lite",
+            fallback_models=("gemini-3.1-flash-lite",),
+            max_retry_seconds=60.0,
+            retry_delays=(2.0, 5.0, 10.0, 15.0, 20.0),
+            opener=fake_open,
+            sleep_fn=fake_sleep,
+            monotonic_fn=fake_monotonic,
+        )
+        with self.assertRaises(clients.ClientError) as ctx:
+            client.parse_receipt([b"img1"])
+        self.assertIn("HTTP 503", str(ctx.exception))
+        self.assertAlmostEqual(sum(sleeps), 60.0)
+        self.assertEqual(sleeps, [2.0, 5.0, 10.0, 15.0, 20.0, 8.0])
+        # 7 rounds * 2 models = 14 attempts
+        self.assertEqual(len(calls), 14)
+
+    def test_gemini_client_fails_fast_on_401_and_skips_404(self) -> None:
+        calls_401: list[str] = []
+        sleeps_401: list[float] = []
+
+        def fake_401(req, timeout=30):
+            calls_401.append(req.full_url)
+            raise make_http_error(req.full_url, 401, "invalid key")
+
+        c401 = clients.GeminiClient(
+            api_key="BAD_KEY",
+            model="gemini-3.5-flash-lite",
+            fallback_models=("gemini-3.1-flash-lite",),
+            opener=fake_401,
+            sleep_fn=sleeps_401.append,
+        )
+        with self.assertRaises(clients.ClientError) as ctx:
+            c401.parse_receipt([b"img1"])
+        self.assertIn("HTTP 401", str(ctx.exception))
+        self.assertEqual(len(calls_401), 1)
+        self.assertEqual(sleeps_401, [])
+
+        calls_404: list[str] = []
+        sleeps_404: list[float] = []
+
+        def fake_404_then_ok(req, timeout=30):
+            calls_404.append(req.full_url)
+            if "old-model:" in req.full_url:
+                raise make_http_error(req.full_url, 404, "not found")
+            gemini_json = {
+                "merchant": "Biedronka",
+                "purchase_date": "2026-12-29",
+                "total_pln": 2.70,
+                "items": [
+                    {"name": "Bułka", "effective_price_pln": 2.70, "category": "Jedzenie bazowe", "is_deposit_return": False}
+                ],
+            }
+            payload = {"candidates": [{"content": {"parts": [{"text": json.dumps(gemini_json)}]}}]}
+            return FakeResponse(200, json.dumps(payload))
+
+        c404 = clients.GeminiClient(
+            api_key="KEY",
+            model="old-model",
+            fallback_models=("gemini-3.1-flash-lite",),
+            opener=fake_404_then_ok,
+            sleep_fn=sleeps_404.append,
+        )
+        parsed = c404.parse_receipt([b"img1"])
+        self.assertEqual(parsed.merchant, "Biedronka")
+        self.assertEqual(len(calls_404), 2)
+        self.assertEqual(sleeps_404, [])
+
+    def test_gemini_client_retries_on_network_error(self) -> None:
+        attempts = 0
+        sleeps: list[float] = []
+        now = 0.0
+
+        def fake_sleep(seconds: float) -> None:
+            nonlocal now
+            sleeps.append(seconds)
+            now += seconds
+
+        def fake_open(req, timeout=30):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise urllib.error.URLError("temporary dns glitch")
+            gemini_json = {
+                "merchant": "Żabka",
+                "purchase_date": "2026-12-29",
+                "total_pln": 4.99,
+                "items": [
+                    {"name": "Woda", "effective_price_pln": 4.99, "category": "Jedzenie bazowe", "is_deposit_return": False}
+                ],
+            }
+            payload = {"candidates": [{"content": {"parts": [{"text": json.dumps(gemini_json)}]}}]}
+            return FakeResponse(200, json.dumps(payload))
+
+        client = clients.GeminiClient(
+            api_key="KEY",
+            model="gemini-3.5-flash-lite",
+            max_retry_seconds=30.0,
+            retry_delays=(2.0, 5.0),
+            opener=fake_open,
+            sleep_fn=fake_sleep,
+            monotonic_fn=lambda: now,
+        )
+        parsed = client.parse_receipt([b"img1"])
+        self.assertEqual(parsed.merchant, "Żabka")
+        self.assertEqual(attempts, 2)
+        self.assertEqual(sleeps, [2.0])
 
     def test_firefly_client_two_step_attachment_upload(self) -> None:
         requests_seen: list[tuple[str, str, str]] = []

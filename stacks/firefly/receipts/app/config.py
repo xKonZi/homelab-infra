@@ -36,6 +36,9 @@ DEPOSIT_RETURN_CATEGORY = "Jedzenie bazowe"
 DEFAULT_CATEGORY = "Jedzenie bazowe"
 PARTICIPANT_KEYS: tuple[str, str, str] = ("owner", "p1", "p2")
 DEFAULT_PARTICIPANT_LABELS: tuple[str, str, str] = ("Ja", "Współlokator 1", "Współlokator 2")
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_FALLBACK_MODELS: tuple[str, ...] = ("gemini-3.1-flash-lite", "gemini-flash-lite-latest")
+DEFAULT_GEMINI_RETRY_SECONDS = 60.0
 MAX_IMAGES_PER_RECEIPT = 4
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
@@ -84,6 +87,24 @@ def parse_participants(raw: str | None) -> tuple[Participant, Participant, Parti
     )
 
 
+def parse_gemini_fallback_models(raw: str | None, primary_model: str) -> tuple[str, ...]:
+    """Parse comma-separated Gemini fallback models, excluding primary and duplicates.
+
+    - None: return DEFAULT_GEMINI_FALLBACK_MODELS (excluding primary).
+    - Empty/whitespace string: explicitly disable fallback models.
+    """
+    candidates = DEFAULT_GEMINI_FALLBACK_MODELS if raw is None else raw.split(",")
+    result: list[str] = []
+    seen = {primary_model.strip()}
+    for item in candidates:
+        model = item.strip()
+        if not model or model in seen:
+            continue
+        seen.add(model)
+        result.append(model)
+    return tuple(result)
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
@@ -99,6 +120,8 @@ class Settings:
     firefly_token: str
     gemini_api_key: str
     gemini_model: str
+    gemini_fallback_models: tuple[str, ...]
+    gemini_retry_seconds: float
     ntfy_internal_url: str
     ntfy_token: str
     ntfy_topic: str
@@ -139,6 +162,14 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         db_port = int(raw_port)
     except ValueError:
         db_port = 5432
+    gemini_model = env.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+    gemini_fallback_models = parse_gemini_fallback_models(env.get("GEMINI_FALLBACK_MODELS"), gemini_model)
+    raw_retry_seconds = env.get("GEMINI_RETRY_SECONDS", str(DEFAULT_GEMINI_RETRY_SECONDS)).strip()
+    try:
+        gemini_retry_seconds = float(raw_retry_seconds)
+    except ValueError:
+        gemini_retry_seconds = DEFAULT_GEMINI_RETRY_SECONDS
+    gemini_retry_seconds = max(0.0, min(180.0, gemini_retry_seconds))
     return Settings(
         data_dir=data_dir,
         pending_dir=data_dir / "pending",
@@ -152,7 +183,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         firefly_internal_url=env.get("FIREFLY_INTERNAL_URL", "http://firefly:8080").rstrip("/"),
         firefly_token=env.get("FIREFLY_RECEIPTS_FIREFLY_TOKEN", "").strip(),
         gemini_api_key=env.get("GEMINI_API_KEY", "").strip(),
-        gemini_model=env.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
+        gemini_model=gemini_model,
+        gemini_fallback_models=gemini_fallback_models,
+        gemini_retry_seconds=gemini_retry_seconds,
         ntfy_internal_url=env.get("NTFY_INTERNAL_URL", "http://ntfy:8080").rstrip("/"),
         ntfy_token=env.get("NTFY_TOKEN", "").strip(),
         ntfy_topic=env.get("NTFY_TOPIC", "jobs").strip() or "jobs",

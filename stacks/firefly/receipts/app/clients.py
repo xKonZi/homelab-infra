@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 import json
+import logging
+import time
 from typing import Any, Callable, Sequence
 import urllib.error
 import urllib.request
@@ -12,7 +14,11 @@ import urllib.request
 from .config import CANONICAL_CATEGORIES, DEPOSIT_RETURN_CATEGORY
 from .domain import ReceiptItemInput, format_pln, normalize_category, to_cents
 
+logger = logging.getLogger("firefly_receipts.clients")
+
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+RETRYABLE_GEMINI_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+DEFAULT_GEMINI_RETRY_DELAYS: tuple[float, ...] = (2.0, 5.0, 10.0, 15.0, 20.0)
 
 
 class ClientError(RuntimeError):
@@ -61,7 +67,9 @@ def build_gemini_prompt() -> str:
         "2. Zwróć poprawną nazwę sklepu (merchant), datę zakupu w formacie YYYY-MM-DD (purchase_date) oraz końcową kwotę SUMA PLN z paragonu (total_pln).\n"
         "3. Dla każdej pozycji podaj czytelną nazwę produktu (name), gramaturę lub objętość jeśli widoczna (unit_info), ilość (quantity), cenę jednostkową (unit_price_pln) i cenę efektywną po rabatach (effective_price_pln).\n"
         "4. Rabaty / opusty / promocje przypisz bezpośrednio do właściwego produktu (obniż effective_price_pln).\n"
-        "5. Bony kaucyjne i zwroty butelek zwróć jako osobną pozycję z UJEMNĄ kwotą effective_price_pln, flagą is_deposit_return=true oraz kategorią 'Jedzenie bazowe'.\n"
+        "5. Rozróżnij kaucję pobraną przy zakupie od zwrotu kaucji:\n"
+        "   - Kaucja pobrana przy zakupie (np. 'Opakowanie zwr.', 'Opak. zwrotne', 'Kaucja' bez znaku minus, powiększająca kwotę do zapłaty): zwróć jako normalną pozycję z DODATNIĄ kwotą effective_price_pln, flagą is_deposit_return=false oraz kategorią pasującą do napoju lub 'Jedzenie bazowe'.\n"
+        "   - Zwrot kaucji / bon kaucyjny (np. 'Zwrot butelki', 'Zwrot opakowań', 'Bon kaucyjny', pozycja ze znakiem minus lub pomniejszająca kwotę do zapłaty): zwróć jako osobną pozycję z UJEMNĄ kwotą effective_price_pln, flagą is_deposit_return=true oraz kategorią 'Jedzenie bazowe'.\n"
         "6. Każdą pozycję przypisz dokładnie do jednej z poniższych 14 kategorii:\n"
         f"{categories_text}\n"
         "7. Nie wymyślaj brakujących pozycji — suma effective_price_pln powinna odpowiadać końcowej kwocie SUMA PLN."
@@ -104,10 +112,90 @@ class GeminiClient:
         api_key: str,
         model: str = "gemini-3.5-flash-lite",
         opener: Callable[..., Any] = urllib.request.urlopen,
+        *,
+        fallback_models: Sequence[str] = (),
+        max_retry_seconds: float = 60.0,
+        retry_delays: Sequence[float] = DEFAULT_GEMINI_RETRY_DELAYS,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        monotonic_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         self.api_key = api_key.strip()
         self.model = model.strip() or "gemini-3.5-flash-lite"
         self.opener = opener
+        self.max_retry_seconds = max(0.0, float(max_retry_seconds))
+        self.retry_delays = tuple(float(d) for d in retry_delays)
+        self.sleep_fn = sleep_fn
+        self.monotonic_fn = monotonic_fn
+
+        candidates: list[str] = []
+        seen: set[str] = set()
+        for candidate in (self.model, *fallback_models):
+            cleaned = str(candidate).strip()
+            if not cleaned or cleaned in seen:
+                continue
+            seen.add(cleaned)
+            candidates.append(cleaned)
+        self.candidate_models: tuple[str, ...] = tuple(candidates)
+
+    def _call_generate_content(self, body_bytes: bytes) -> str:
+        deadline = self.monotonic_fn() + self.max_retry_seconds
+        active_models = list(self.candidate_models)
+        round_idx = 0
+        attempts = 0
+        last_error = "No Gemini models available."
+
+        while active_models:
+            had_retryable = False
+            for model in list(active_models):
+                attempts += 1
+                url = f"{GEMINI_API_BASE}/{model}:generateContent"
+                try:
+                    status, body = _http_json(
+                        url,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/json; charset=utf-8",
+                            "x-goog-api-key": self.api_key,
+                        },
+                        body_bytes=body_bytes,
+                        timeout=30.0,
+                        opener=self.opener,
+                    )
+                except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                    last_error = f"Gemini API network/timeout error ({model}): {exc}"
+                    had_retryable = True
+                    logger.warning("Gemini OCR retryable error on %s (attempt %s): %s", model, attempts, exc)
+                    continue
+
+                if 200 <= status < 300:
+                    return body
+                if status == 404:
+                    last_error = f"Gemini API HTTP 404 ({model}): {body[:240]}"
+                    if model in active_models:
+                        active_models.remove(model)
+                    logger.warning("Gemini OCR model unavailable (404), skipping %s", model)
+                    continue
+                if status in RETRYABLE_GEMINI_HTTP_STATUSES:
+                    last_error = f"Gemini API HTTP {status} ({model}): {body[:240]}"
+                    had_retryable = True
+                    logger.warning("Gemini OCR retryable HTTP %s on %s (attempt %s)", status, model, attempts)
+                    continue
+                raise ClientError(f"Gemini API HTTP {status} ({model}): {body[:240]}")
+
+            if not active_models or not had_retryable:
+                raise ClientError(last_error)
+
+            remaining = deadline - self.monotonic_fn()
+            if remaining <= 0:
+                raise ClientError(f"{last_error} (after {attempts} attempts)")
+
+            delay = self.retry_delays[min(round_idx, len(self.retry_delays) - 1)] if self.retry_delays else 0.0
+            wait_s = min(delay, remaining)
+            if wait_s > 0:
+                self.sleep_fn(wait_s)
+            round_idx += 1
+
+        raise ClientError(last_error)
 
     def parse_receipt(self, jpeg_images: Sequence[bytes]) -> ParsedReceipt:
         if not self.api_key:
@@ -134,20 +222,8 @@ class GeminiClient:
                 "responseSchema": build_gemini_response_schema(),
             },
         }
-        url = f"{GEMINI_API_BASE}/{self.model}:generateContent"
-        status, body = _http_json(
-            url,
-            method="POST",
-            headers={
-                "Content-Type": "application/json; charset=utf-8",
-                "x-goog-api-key": self.api_key,
-            },
-            body_bytes=json.dumps(request_payload, ensure_ascii=False).encode("utf-8"),
-            timeout=90.0,
-            opener=self.opener,
-        )
-        if status < 200 or status >= 300:
-            raise ClientError(f"Gemini API HTTP {status}: {body[:240]}")
+        body_bytes = json.dumps(request_payload, ensure_ascii=False).encode("utf-8")
+        body = self._call_generate_content(body_bytes)
 
         try:
             outer = json.loads(body)
@@ -163,14 +239,12 @@ class GeminiClient:
         except ValueError as exc:
             raise ClientError(f"Invalid total_pln from Gemini: {exc}") from exc
 
-        items: list[ReceiptItemInput] = []
+        raw_items: list[dict[str, Any]] = []
         for raw_item in parsed.get("items") or []:
             if not isinstance(raw_item, dict):
                 continue
             is_deposit = bool(raw_item.get("is_deposit_return", False))
             eff_cents = to_cents(raw_item.get("effective_price_pln", 0))
-            if is_deposit and eff_cents > 0:
-                eff_cents = -eff_cents
             raw_unit = raw_item.get("unit_price_pln")
             unit_cents = to_cents(raw_unit) if raw_unit is not None else None
             qty_raw = raw_item.get("quantity", 1.0)
@@ -178,14 +252,41 @@ class GeminiClient:
                 qty = float(qty_raw) if qty_raw is not None else 1.0
             except (TypeError, ValueError):
                 qty = 1.0
-            cat = DEPOSIT_RETURN_CATEGORY if is_deposit else normalize_category(raw_item.get("category"))
+            raw_items.append(
+                {
+                    "name": str(raw_item.get("name") or "Pozycja").strip(),
+                    "unit_info": str(raw_item.get("unit_info") or "").strip(),
+                    "quantity": qty,
+                    "unit_price_cents": unit_cents,
+                    "effective_price_cents": eff_cents,
+                    "raw_category": raw_item.get("category"),
+                    "is_deposit_return": is_deposit,
+                }
+            )
+
+        current_sum = sum(entry["effective_price_cents"] for entry in raw_items)
+        for entry in raw_items:
+            if entry["is_deposit_return"] and entry["effective_price_cents"] > 0:
+                amt = entry["effective_price_cents"]
+                diff_keep = abs(total_cents - current_sum)
+                diff_flip = abs(total_cents - (current_sum - 2 * amt))
+                if total_cents > 0 and diff_flip < diff_keep:
+                    entry["effective_price_cents"] = -amt
+                    current_sum -= 2 * amt
+                else:
+                    entry["is_deposit_return"] = False
+
+        items: list[ReceiptItemInput] = []
+        for entry in raw_items:
+            is_deposit = bool(entry["is_deposit_return"])
+            cat = DEPOSIT_RETURN_CATEGORY if is_deposit else normalize_category(entry["raw_category"])
             items.append(
                 ReceiptItemInput(
-                    name=str(raw_item.get("name") or "Pozycja").strip(),
-                    unit_info=str(raw_item.get("unit_info") or "").strip(),
-                    quantity=qty,
-                    unit_price_cents=unit_cents,
-                    effective_price_cents=eff_cents,
+                    name=entry["name"],
+                    unit_info=entry["unit_info"],
+                    quantity=entry["quantity"],
+                    unit_price_cents=entry["unit_price_cents"],
+                    effective_price_cents=entry["effective_price_cents"],
                     category=cat,
                     is_deposit_return=is_deposit,
                     shares=[("owner", 1.0)],
