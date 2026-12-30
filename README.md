@@ -4,6 +4,8 @@ Deklaratywna konfiguracja domowego serwera **Lenovo G580** (Ubuntu Server 24.04 
 
 Projekt stanowi fundament infrastruktury **Etapów W0–W1** pod lekkie usługi produkcyjne 24/7 (`PROD`) oraz centralnego hosta agentowego działającego wyłącznie po Wi-Fi i bez dostępu administracyjnego do routera.
 
+Repozytorium dokumentuje realne, działające środowisko (case study) utrzymywane na prywatnym sprzęcie — dlatego nazwy hostów, usług czy domen pozostają autentyczne zamiast sztucznej anonimizacji. Jednocześnie konfiguracja pozostaje parametryzowalna: wartości specyficzne dla instancji są wydzielone w `ansible/inventory/group_vars/all/vars.yml`, inwentarz buduje się lokalnie z `ansible/inventory/hosts.yml.example`, a sekrety są dostarczane z zewnątrz w zaszyfrowanej formie (`SOPS + age`), dzięki czemu role i stosy można bez problemu zaadaptować pod własny serwer.
+
 ---
 
 ## Sprzęt i ograniczenia (stan Etapów W0–W1)
